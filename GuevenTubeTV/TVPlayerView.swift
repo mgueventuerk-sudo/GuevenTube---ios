@@ -51,9 +51,29 @@ struct TVPlayerView: View {
 }
 
 /// Nur-Ton-Ansicht für Musik: großes Cover, Titel, Fortschritt, Warteschlange. Fernbedienung: Play/Pause, links/rechts = Titel, hoch/runter = ±10 s.
+/// Schlaf-Timer: pausiert die Wiedergabe nach der gewählten Zeit (nur Apple TV; auf dem iPhone gibt es ihn nicht).
+@MainActor
+final class TVSleepTimer: ObservableObject {
+    static let shared = TVSleepTimer()
+    @Published private(set) var endsAt: Date?
+    private var task: Task<Void, Never>?
+    func set(minutes: Int?, player: PlayerManager) {
+        task?.cancel(); endsAt = nil
+        guard let minutes else { return }
+        endsAt = Date().addingTimeInterval(Double(minutes) * 60)
+        task = Task { [weak self, weak player] in
+            try? await Task.sleep(nanoseconds: UInt64(minutes) * 60 * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            player?.pause(); self?.endsAt = nil
+        }
+    }
+}
+
 struct TVNowPlayingView: View {
     @ObservedObject var player: PlayerManager
     @EnvironmentObject var music: MusicModel
+    @ObservedObject private var sleep = TVSleepTimer.shared
+    @State private var showLyrics = false
 
     var body: some View {
         let song = music.queue.current
@@ -71,10 +91,28 @@ struct TVNowPlayingView: View {
                     Button { music.previous() } label: { Image(systemName: "backward.fill") }
                     Button { player.toggle() } label: { Image(systemName: player.state == .playing ? "pause.fill" : "play.fill") }
                     Button { music.next() } label: { Image(systemName: "forward.fill") }
+                    Button { showLyrics.toggle(); if showLyrics { Task { await music.loadLyrics() } } } label: { Image(systemName: "text.quote").foregroundStyle(showLyrics ? GT.accent : .primary) }
+                    Menu {
+                        ForEach([15, 30, 45, 60], id: \.self) { m in Button("\(m) Minuten") { sleep.set(minutes: m, player: player) } }
+                        Button("Aus", role: .destructive) { sleep.set(minutes: nil, player: player) }
+                    } label: { Image(systemName: sleep.endsAt == nil ? "moon.zzz" : "moon.zzz.fill").foregroundStyle(sleep.endsAt == nil ? .primary : GT.accent) }
                     Button { music.cycleRepeat() } label: { Image(systemName: music.queue.repeatMode == .one ? "repeat.1" : "repeat").foregroundStyle(music.queue.repeatMode == .off ? .primary : GT.accent) }
                 }
             }
             .frame(width: 600)
+            if showLyrics {
+                ScrollView {
+                    Group {
+                        switch music.lyricsState {
+                        case .loaded: Text(music.lyrics?.text ?? "").font(.title3)
+                        case .loading, .idle: ProgressView()
+                        case .none: Text("Kein Songtext verfügbar.").foregroundStyle(.secondary)
+                        case .failed: Text("Songtext konnte nicht geladen werden.").foregroundStyle(.secondary)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding()
+                }
+                .onChange(of: song?.videoId) { _, _ in Task { await music.loadLyrics() } }
+            } else {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Als Nächstes").font(.title3.weight(.semibold))
                 ScrollView {
@@ -87,6 +125,7 @@ struct TVNowPlayingView: View {
                         }
                     }.padding(10)
                 }
+            }
             }
         }
         .padding(80)
