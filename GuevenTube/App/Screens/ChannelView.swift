@@ -1,13 +1,6 @@
 import SwiftUI
 import GuevenCore
 
-struct ChannelRef: Identifiable, Hashable {
-    var id: String { channelId }
-    let channelId: String
-    var name: String
-    var avatarUrl: String?
-}
-
 /// Kanalseite: Videos des Kanals (`browse` mit Kanal-ID) und lokales Abonnieren.
 struct ChannelView: View {
     @EnvironmentObject var app: AppModel

@@ -1,0 +1,84 @@
+import SwiftUI
+import GuevenCore
+
+struct TVSearchView: View {
+    @EnvironmentObject var app: AppModel
+    @EnvironmentObject var music: MusicModel
+    @State private var query = ""
+    @State private var videos: [VideoItem] = []
+    @State private var songs: [MusicSong] = []
+    @State private var recent: [String] = []
+    @State private var loading = false
+    @State private var searched = false
+    @State private var error: String?
+    @State private var generation = 0
+    private let library = AppEnvironment.shared.library
+    private let columns = [GridItem(.adaptive(minimum: 420), spacing: 40)]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    if let error { Text(error).font(.callout).foregroundStyle(.secondary) }
+                    if !searched, query.isEmpty, !recent.isEmpty {
+                        Text("Zuletzt gesucht").font(.title3.weight(.semibold))
+                        ForEach(recent, id: \.self) { r in
+                            Button { query = r; Task { await run(r) } } label: { Label(r, systemImage: "clock.arrow.circlepath").frame(maxWidth: .infinity, alignment: .leading).padding(10) }
+                                .buttonStyle(.card)
+                        }
+                    }
+                    if !songs.isEmpty {
+                        Text("Musik").font(.title3.weight(.semibold))
+                        ForEach(Array(songs.prefix(8).enumerated()), id: \.offset) { i, s in
+                            TVSongRow(song: s) { music.play(Array(songs.prefix(8)), index: i) }
+                        }
+                    }
+                    if !videos.isEmpty {
+                        Text("Videos").font(.title3.weight(.semibold))
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: 40) {
+                            ForEach(videos, id: \.videoId) { TVVideoCard(item: $0) }
+                        }
+                    }
+                    if searched, !loading, videos.isEmpty, songs.isEmpty, error == nil {
+                        Text("Keine Ergebnisse.").foregroundStyle(.secondary)
+                    }
+                }
+                .tvPage().padding(.vertical, 30)
+            }
+            .overlay { if loading && videos.isEmpty && songs.isEmpty { ProgressView() } }
+            .searchable(text: $query, prompt: "Videos und Musik suchen")
+            .onSubmit(of: .search) { Task { await run(query) } }
+            .onChange(of: query) { _, new in
+                if new.isEmpty { generation += 1; videos = []; songs = []; error = nil; searched = false; loading = false }
+            }
+            .task { recent = await library.recentSearches() }
+        }
+    }
+
+    private func run(_ text: String) async {
+        let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        generation += 1; let gen = generation
+        loading = true; error = nil; videos = []; songs = []
+        defer { if gen == generation { loading = false } }
+        Task { await library.addSearch(q) }
+        Task {
+            let items = (try? await music.quickSearch(q)) ?? []
+            let found = items.compactMap { item -> MusicSong? in if case .song(let s) = item { return s }; return nil }
+            if gen == generation { songs = found; searched = true }
+        }
+        do {
+            let page = InnerTubeParser.parseSearch(try await app.env.innerTube.search(query: q, params: nil))
+            guard gen == generation else { return }
+            var found: [VideoItem] = []
+            for r in page.results {
+                switch r {
+                case .video(let v): found.append(v)
+                case .row(_, let items, _): found += items
+                default: break
+                }
+            }
+            videos = found; searched = true
+        } catch { guard gen == generation else { return }; self.error = GTError.text(error); searched = true }
+    }
+}
