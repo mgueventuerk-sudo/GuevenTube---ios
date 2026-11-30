@@ -82,3 +82,25 @@ extension View {
     /// Abschnittstitel: kräftig, hell, mit leichtem Abstand.
     func tvSection() -> some View { font(.system(size: 34, weight: .bold)).tracking(0.3).foregroundStyle(.white.opacity(0.94)) }
 }
+
+/// Runde Symbol-Taste für die Musiksteuerung: beim Fokus heller Grund, roter Ring.
+struct TVIconStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Chrome(pressed: configuration.isPressed) { configuration.label }
+    }
+    private struct Chrome<Content: View>: View {
+        @Environment(\.isFocused) private var focused
+        let pressed: Bool
+        let content: Content
+        init(pressed: Bool, @ViewBuilder content: () -> Content) { self.pressed = pressed; self.content = content() }
+        var body: some View {
+            content
+                .font(.title3)
+                .frame(minWidth: 60, minHeight: 60)
+                .background(Circle().fill(focused ? Color.white.opacity(0.18) : TVStyle.glass))
+                .overlay(Circle().strokeBorder(GT.accent, lineWidth: focused ? 4 : 0))
+                .scaleEffect(pressed ? 1.0 : (focused ? 1.12 : 1))
+                .animation(TVStyle.spring, value: focused)
+        }
+    }
+}

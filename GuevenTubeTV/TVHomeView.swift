@@ -3,6 +3,7 @@ import GuevenCore
 
 struct TVHomeView: View {
     @EnvironmentObject var app: AppModel
+    @Environment(\.tvSelectTab) private var selectTab
     @State private var shelves: [Shelf] = []
     @State private var loading = false
     @State private var error: String?
@@ -14,8 +15,19 @@ struct TVHomeView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 24) {
-                    if !signedIn { Text("Tipp: Unter „Konto“ per Gerätecode anmelden – ohne Anmeldung ist die Wiedergabe auf Apple TV weniger zuverlässig.").font(.callout).foregroundStyle(.secondary).tvPage() }
-                    if let error { Text(error).font(.callout).foregroundStyle(.secondary).tvPage() }
+                    if !signedIn {
+                        Button { selectTab(4) } label: {
+                            Label("Anmelden: ohne Konto ist die Wiedergabe auf Apple TV weniger zuverlässig", systemImage: "person.crop.circle.badge.plus").font(.callout).padding(.horizontal, 8)
+                        }
+                        .buttonStyle(TVRowStyle()).tvPage()
+                    }
+                    if let error {
+                        VStack(alignment: .leading, spacing: 16) {
+                            Text(error).font(.callout).foregroundStyle(.secondary)
+                            Button { Task { await load() } } label: { Label("Erneut laden", systemImage: "arrow.clockwise").padding(.horizontal, 8) }
+                                .buttonStyle(TVRowStyle())
+                        }.tvPage()
+                    }
                     ForEach(Array(shelves.enumerated()), id: \.offset) { idx, shelf in
                         TVShelfRow(title: shelf.title, items: shelf.items)
                             .onAppear { if idx >= shelves.count - 2 { Task { await more() } } }

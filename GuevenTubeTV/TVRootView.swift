@@ -13,14 +13,17 @@ struct TVRootView: View {
         _music = StateObject(wrappedValue: MusicModel(app: a))
     }
 
+    @State private var tab = 0
+
     var body: some View {
-        TabView {
-            TVHomeView().tabItem { Label("Start", systemImage: "house") }
-            TVSearchView().tabItem { Label("Suche", systemImage: "magnifyingglass") }
-            TVMusicView().tabItem { Label("Musik", systemImage: "music.note") }
-            TVLibraryView().tabItem { Label("Mediathek", systemImage: "books.vertical") }
-            TVAccountView().tabItem { Label("Konto", systemImage: "person.crop.circle") }
+        TabView(selection: $tab) {
+            TVHomeView().tabItem { Label("Start", systemImage: "house") }.tag(0)
+            TVSearchView().tabItem { Label("Suche", systemImage: "magnifyingglass") }.tag(1)
+            TVMusicView().tabItem { Label("Musik", systemImage: "music.note") }.tag(2)
+            TVLibraryView().tabItem { Label("Mediathek", systemImage: "books.vertical") }.tag(3)
+            TVAccountView().tabItem { Label("Konto", systemImage: "person.crop.circle") }.tag(4)
         }
+        .environment(\.tvSelectTab, { tab = $0 })
         .environmentObject(app)
         .environmentObject(music)
         .background(TVBackdrop())
@@ -56,7 +59,7 @@ struct TVMiniPlayer: View {
                     Text(music.queue.current?.title ?? v.title).font(.callout.weight(.semibold)).lineLimit(1)
                     Text(music.queue.current?.artists ?? v.channelName ?? "").font(.callout).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
-                    Text("Player öffnen").font(.caption).foregroundStyle(.secondary)
+                    Text("Player öffnen").font(.subheadline).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 24).padding(.vertical, 10)
             }

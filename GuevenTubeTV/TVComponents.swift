@@ -13,7 +13,7 @@ struct TVVideoCard: View {
                     .overlay(alignment: .bottomTrailing) { badge.padding(10) }
                 Text(item.title).font(.callout.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
                 Text([item.channelName, item.viewCountText, item.publishedText].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(.bottom, 8)
         }
@@ -29,9 +29,9 @@ struct TVVideoCard: View {
 
     @ViewBuilder private var badge: some View {
         if item.isLive {
-            Text("LIVE").font(.caption2.bold()).padding(.horizontal, 10).padding(.vertical, 5).background(GT.live, in: Capsule()).foregroundStyle(.white)
+            Text("LIVE").font(.caption.bold()).padding(.horizontal, 10).padding(.vertical, 5).background(GT.live, in: Capsule()).foregroundStyle(.white)
         } else if let d = item.durationSeconds {
-            Text(Self.format(d)).font(.caption2.weight(.semibold)).monospacedDigit().padding(.horizontal, 10).padding(.vertical, 5)
+            Text(Self.format(d)).font(.caption.weight(.semibold)).monospacedDigit().padding(.horizontal, 10).padding(.vertical, 5)
                 .background(.ultraThinMaterial, in: Capsule()).foregroundStyle(.white)
         }
     }
@@ -144,6 +144,15 @@ struct TVMusicSectionsView: View {
                 TVSongRow(song: s) { music.play(songs, index: i) }
             }
         }
+    }
+}
+
+private struct TVSelectTabKey: EnvironmentKey { static let defaultValue: (Int) -> Void = { _ in } }
+extension EnvironmentValues {
+    /// Wechselt den Tab der Hauptleiste (0 Start … 4 Konto).
+    var tvSelectTab: (Int) -> Void {
+        get { self[TVSelectTabKey.self] }
+        set { self[TVSelectTabKey.self] = newValue }
     }
 }
 

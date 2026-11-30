@@ -4,17 +4,28 @@ import GuevenCore
 
 struct TVAVPlayer: UIViewControllerRepresentable {
     let player: PlayerManager
+    /// Titel der Überspringen-Aktion (nil = kein Segment aktiv). Liegt im Menü der Transportleiste, weil dort der Fokus liegt.
+    var skipTitle: String?
+    var onSkip: () -> Void = {}
+
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
         vc.player = player.player
         vc.showsPlaybackControls = true
+        apply(to: vc)
+        return vc
+    }
+    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) { apply(to: vc) }
+
+    private func apply(to vc: AVPlayerViewController) {
         let rates: [UIAction] = [0.75, 1.0, 1.25, 1.5, 2.0].map { r in
             UIAction(title: r == 1.0 ? "Normal" : "\(r)x") { _ in player.setRate(Float(r)) }
         }
-        vc.transportBarCustomMenuItems = [UIMenu(title: "Tempo", image: UIImage(systemName: "speedometer"), children: rates)]
-        return vc
+        var items: [UIMenuElement] = []
+        if let skipTitle { items.append(UIAction(title: skipTitle, image: UIImage(systemName: "forward.end.fill")) { _ in onSkip() }) }
+        items.append(UIMenu(title: "Tempo", image: UIImage(systemName: "speedometer"), children: rates))
+        vc.transportBarCustomMenuItems = items
     }
-    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {}
 }
 
 struct TVPlayerView: View {
@@ -28,7 +39,9 @@ struct TVPlayerView: View {
         ZStack {
             TVBackdrop()
             if isMusic { TVNowPlayingView(player: player) }
-            else { TVAVPlayer(player: player).ignoresSafeArea() }
+            else {
+                TVAVPlayer(player: player, skipTitle: app.skipPrompt.map { "\($0.category.displayName) überspringen" }, onSkip: { app.skipPrompted() }).ignoresSafeArea()
+            }
             if let e = app.playbackError {
                 VStack(spacing: 20) {
                     Text(e).font(.title3).multilineTextAlignment(.center)
@@ -42,8 +55,9 @@ struct TVPlayerView: View {
             }
             if let skip = app.skipPrompt {
                 VStack { Spacer(); HStack { Spacer()
-                    Button { app.skipPrompted() } label: { Label("\(skip.category.displayName) überspringen", systemImage: "forward.end.fill").padding(10) }
-                }.padding(80) }
+                    Label("\(skip.category.displayName): Menü in der Steuerleiste → Überspringen", systemImage: "forward.end.fill")
+                        .font(.callout).padding(.horizontal, 20).padding(.vertical, 12).background(.ultraThinMaterial, in: Capsule())
+                }.padding(80) }.allowsHitTesting(false)
             }
         }
         .onExitCommand { app.showPlayer = false }
@@ -75,6 +89,8 @@ struct TVNowPlayingView: View {
     @ObservedObject private var sleep = TVSleepTimer.shared
     @State private var showLyrics = false
 
+    static func clock(_ ms: Int64) -> String { TVVideoCard.format(max(0, ms) / 1000) }
+
     var body: some View {
         let song = music.queue.current
         HStack(alignment: .top, spacing: 60) {
@@ -82,19 +98,29 @@ struct TVNowPlayingView: View {
                 TVThumb(url: song?.thumbnailUrl, aspect: 1).frame(width: 560, height: 560)
                 Text(song?.title ?? "").font(.title2.bold()).lineLimit(2).multilineTextAlignment(.center)
                 Text(song?.artists ?? "").font(.title3).foregroundStyle(.secondary).lineLimit(1)
-                ProgressView(value: Double(player.positionMs), total: Double(max(1, player.durationMs))).tint(GT.accent).frame(width: 560)
-                HStack(spacing: 30) {
-                    Button { music.toggleShuffle() } label: { Image(systemName: "shuffle").foregroundStyle(music.queue.shuffle ? GT.accent : .primary) }
-                    Button { music.previous() } label: { Image(systemName: "backward.fill") }
-                    Button { player.toggle() } label: { Image(systemName: player.state == .playing ? "pause.fill" : "play.fill") }
-                    Button { music.next() } label: { Image(systemName: "forward.fill") }
-                    Button { showLyrics.toggle(); if showLyrics { Task { await music.loadLyrics() } } } label: { Image(systemName: "text.quote").foregroundStyle(showLyrics ? GT.accent : .primary) }
+                VStack(spacing: 6) {
+                    ProgressView(value: Double(player.positionMs), total: Double(max(1, player.durationMs))).tint(GT.accent)
+                    HStack {
+                        Text(Self.clock(player.positionMs)); Spacer(); Text(Self.clock(player.durationMs))
+                    }.font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                }.frame(width: 560)
+                HStack(spacing: 14) {
+                    Button { music.toggleShuffle() } label: { Image(systemName: "shuffle").foregroundStyle(music.queue.shuffle ? GT.accent : .primary) }.accessibilityLabel("Zufall")
+                    Button { music.previous() } label: { Image(systemName: "backward.fill") }.accessibilityLabel("Vorheriger Titel")
+                    Button { player.toggle() } label: { Image(systemName: player.state == .playing ? "pause.fill" : "play.fill") }.accessibilityLabel(player.state == .playing ? "Pause" : "Wiedergabe")
+                    Button { music.next() } label: { Image(systemName: "forward.fill") }.accessibilityLabel("Nächster Titel")
+                    Button { showLyrics.toggle(); if showLyrics { Task { await music.loadLyrics() } } } label: { Image(systemName: "text.quote").foregroundStyle(showLyrics ? GT.accent : .primary) }.accessibilityLabel("Songtext")
                     Menu {
                         ForEach([15, 30, 45, 60], id: \.self) { m in Button("\(m) Minuten") { sleep.set(minutes: m, player: player) } }
                         Button("Aus", role: .destructive) { sleep.set(minutes: nil, player: player) }
                     } label: { Image(systemName: sleep.endsAt == nil ? "moon.zzz" : "moon.zzz.fill").foregroundStyle(sleep.endsAt == nil ? .primary : GT.accent) }
-                    Button { music.cycleRepeat() } label: { Image(systemName: music.queue.repeatMode == .one ? "repeat.1" : "repeat").foregroundStyle(music.queue.repeatMode == .off ? .primary : GT.accent) }
+                    .accessibilityLabel("Schlaf-Timer")
+                    if let end = sleep.endsAt, end > .now {
+                        Text(timerInterval: Date.now...end, countsDown: true).font(.subheadline).monospacedDigit().foregroundStyle(GT.accent)
+                    }
+                    Button { music.cycleRepeat() } label: { Image(systemName: music.queue.repeatMode == .one ? "repeat.1" : "repeat").foregroundStyle(music.queue.repeatMode == .off ? .primary : GT.accent) }.accessibilityLabel("Wiederholen")
                 }
+                .buttonStyle(TVIconStyle())
             }
             .frame(width: 600)
             if showLyrics {
