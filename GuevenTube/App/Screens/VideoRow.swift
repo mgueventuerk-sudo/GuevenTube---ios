@@ -5,6 +5,7 @@ import GuevenCore
 /// `.compact` (Mediathek, Playlists, Verlauf): kleines Bild links. Antippen spielt ab; „⋯“ (und langes Drücken) öffnen
 /// überall dieselben Aktionen in derselben Reihenfolge: Fernseher, Später ansehen, Herunterladen, Kanal.
 struct VideoRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     enum Style { case card, compact }
 
     @EnvironmentObject private var app: AppModel
@@ -52,7 +53,7 @@ struct VideoRow: View {
 
     private var compact: some View {
         HStack(alignment: .top, spacing: 12) {
-            Button(action: play) { VideoThumbnail(url: thumbnailUrl, item: item).frame(width: 140) }.buttonStyle(.plain)
+            Button(action: play) { VideoThumbnail(url: thumbnailUrl, item: item).frame(width: dynamicTypeSize >= .accessibility1 ? 96 : 140) }.buttonStyle(.plain)
             Button(action: play) { texts(titleFont: .subheadline) }.buttonStyle(.plain)
             moreMenu
         }

@@ -8,26 +8,28 @@ struct MusicView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                NavigationLink { FavoriteSongsView() } label: {
-                    Label("Lieblingssongs (\(music.favorites.count))", systemImage: "heart.fill").foregroundStyle(GT.accent)
-                }
-                if !music.searchQuery.isEmpty { filterChips }
-                if let e = music.error { Text(e).foregroundStyle(music.sections.isEmpty ? Color.secondary : Color.red) }
-                ForEach(Array(music.sections.enumerated()), id: \.offset) { index, section in
-                    Section(section.title) {
-                        let songs = section.items.compactMap { item -> MusicSong? in if case .song(let s) = item { return s }; return nil }
-                        ForEach(Array(section.items.enumerated()), id: \.offset) { i, item in
-                            row(item, songs: songs)
-                                .onAppear {
-                                    if index == music.sections.count - 1, i >= section.items.count - 3 { Task { await music.loadMore() } }
-                                }
+            Group {
+                List {
+                    NavigationLink { FavoriteSongsView() } label: {
+                        Label("Lieblingssongs (\(music.favorites.count))", systemImage: "heart.fill").foregroundStyle(GT.accent)
+                    }
+                    if !music.searchQuery.isEmpty { filterChips }
+                    if let e = music.error { Text(e).foregroundStyle(music.sections.isEmpty ? Color.secondary : Color.red) }
+                    ForEach(Array(music.sections.enumerated()), id: \.offset) { index, section in
+                        Section(section.title) {
+                            let songs = section.items.compactMap { item -> MusicSong? in if case .song(let s) = item { return s }; return nil }
+                            ForEach(Array(section.items.enumerated()), id: \.offset) { i, item in
+                                row(item, songs: songs)
+                                    .onAppear {
+                                        if index == music.sections.count - 1, i >= section.items.count - 3 { Task { await music.loadMore() } }
+                                    }
+                            }
                         }
                     }
+                    if music.loadingMore { ProgressView().frame(maxWidth: .infinity) }
                 }
-                if music.loadingMore { ProgressView().frame(maxWidth: .infinity) }
+                .gtList()
             }
-            .gtList()
             .downloadNotice(downloads)
             .overlay { if music.loading && music.sections.isEmpty { ProgressView() } }
             .navigationTitle("Musik")
@@ -43,6 +45,7 @@ struct MusicView: View {
             .task { if music.sections.isEmpty { await music.loadHome() } }
         }
     }
+
 
     private func downloadButton(_ s: MusicSong) -> some View {
         Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }.tint(.blue)
@@ -163,15 +166,20 @@ private struct VideoMiniBar: View {
                         }
                         Spacer(minLength: 0)
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("Player öffnen")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Player öffnen")
                 Button { player.toggle() } label: { PlayPauseIcon(state: player.state).font(.title2).frame(width: 44, height: 44) }
+                    .buttonStyle(.plain)
                     .accessibilityLabel(player.state == .playing ? "Pause" : "Abspielen")
                 Button { app.closePlayer() } label: { Image(systemName: "xmark").frame(width: 40, height: 44) }
+                    .buttonStyle(.plain)
                     .accessibilityLabel("Wiedergabe beenden")
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
         }
-        .tint(GT.accent).background(.regularMaterial)
+        .tint(GT.accent)
+        .background(.regularMaterial)
         .swipeToClose { app.closePlayer() }
     }
 }
@@ -202,21 +210,27 @@ private struct MiniPlayerBar: View {
                         }
                         Spacer(minLength: 0)
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("Player öffnen")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Player öffnen")
                 control("backward.fill", "Vorheriger Titel") { music.previous() }
                 Button { player.toggle() } label: { PlayPauseIcon(state: player.state).font(.title2).frame(width: 44, height: 44) }
+                    .buttonStyle(.plain)
                     .accessibilityLabel(player.state == .playing ? "Pause" : "Abspielen")
                 control("forward.fill", "Nächster Titel") { music.next() }
                 control("xmark", "Wiedergabe beenden") { app.closePlayer() }
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
         }
-        .tint(GT.accent).background(.regularMaterial)
+        .tint(GT.accent)
+        .background(.regularMaterial)
         .swipeToClose { app.closePlayer() }
     }
 
     private func control(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).frame(width: 40, height: 44) }.accessibilityLabel(label)
+        Button(action: action) { Image(systemName: icon).font(.title3.weight(.semibold)).frame(width: 58, height: 58) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
     }
 }
 
@@ -324,19 +338,20 @@ struct NowPlayingView: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 0) {
+        let controlWidth: CGFloat = 56
+        return HStack(spacing: 22) {
             Button { music.toggleShuffle() } label: {
-                Image(systemName: "shuffle").foregroundStyle(music.queue.shuffle ? GT.accent : GT.secondaryText).frame(maxWidth: .infinity, minHeight: 56)
+                Image(systemName: "shuffle").foregroundStyle(music.queue.shuffle ? GT.accent : GT.secondaryText).frame(width: controlWidth, height: controlWidth)
             }.accessibilityLabel(music.queue.shuffle ? "Zufall aus" : "Zufall an")
-            Button { music.previous() } label: { Image(systemName: "backward.fill").font(.title2).frame(maxWidth: .infinity, minHeight: 56) }
+            Button { music.previous() } label: { Image(systemName: "backward.fill").font(.title2).frame(width: controlWidth, height: controlWidth) }
                 .accessibilityLabel("Vorheriger Titel")
-            Button { player.toggle() } label: { PlayPauseIcon(state: player.state).font(.system(size: 40)).frame(maxWidth: .infinity, minHeight: 64) }
+            Button { player.toggle() } label: { PlayPauseIcon(state: player.state).font(.system(size: 40)).frame(width: 92, height: 92) }
                 .accessibilityLabel(player.state == .playing ? "Pause" : "Abspielen")
-            Button { music.next() } label: { Image(systemName: "forward.fill").font(.title2).frame(maxWidth: .infinity, minHeight: 56) }
+            Button { music.next() } label: { Image(systemName: "forward.fill").font(.title2).frame(width: controlWidth, height: controlWidth) }
                 .accessibilityLabel("Nächster Titel")
             Button { music.cycleRepeat() } label: {
                 Image(systemName: music.queue.repeatMode == .one ? "repeat.1" : "repeat")
-                    .foregroundStyle(music.queue.repeatMode == .off ? GT.secondaryText : GT.accent).frame(maxWidth: .infinity, minHeight: 56)
+                    .foregroundStyle(music.queue.repeatMode == .off ? GT.secondaryText : GT.accent).frame(width: controlWidth, height: controlWidth)
             }.accessibilityLabel("Wiederholen")
         }.foregroundStyle(.primary)
     }
@@ -470,6 +485,7 @@ struct MusicDetailView: View {
         .navigationTitle(collection.title)
         .navigationBarTitleDisplayMode(.inline)
         .downloadNotice(downloads)
+
         .task { await load() }
     }
 
@@ -518,6 +534,7 @@ struct FavoriteSongsView: View {
         }
         .gtList()
         .navigationTitle("Lieblingssongs")
+
         .downloadNotice(downloads)
         .task { await music.reloadFavorites() }
     }
