@@ -32,6 +32,13 @@ final class MusicModel: ObservableObject {
         favoriteIds = Set(items.map(\.videoId))
     }
 
+    /// Eigene Musik-Playlists (für „Zu Playlist hinzufügen“ in Kontextmenüs).
+    @Published private(set) var playlists: [LocalPlaylistWithCount] = []
+    func reloadPlaylists() async { playlists = await library.musicPlaylists() }
+    func add(_ song: MusicSong, toPlaylist id: Int64) {
+        Task { await library.add(Self.video(song), to: id); await reloadPlaylists() }
+    }
+
     func isFavorite(_ song: MusicSong) -> Bool { favoriteIds.contains(song.videoId) }
 
     func toggleFavorite(_ song: MusicSong) {
@@ -44,10 +51,12 @@ final class MusicModel: ObservableObject {
     }
 
     private var currentObserver: AnyCancellable?
+    private var playingObserver: AnyCancellable?
+    private var consecutiveSkips = 0
 
     init(app: AppModel) {
         self.app = app
-        Task { await reloadFavorites() }
+        Task { await reloadFavorites(); await reloadPlaylists() }
         // Weiter/Zurück auf Sperrbildschirm und in der Kopfhörer-Steuerung nur, solange ein Musiktitel läuft.
         currentObserver = app.$current.sink { [weak self] item in
             guard let self else { return }
@@ -57,6 +66,15 @@ final class MusicModel: ObservableObject {
             } else {
                 self.app.player.trackCommands = nil
             }
+        }
+        // Titel spielt nicht (auch nach automatischer Wiederherstellung): zum nächsten springen, höchstens 3× in Folge.
+        app.onUnplayable = { [weak self] item in
+            guard let self, item.videoId == self.queue.current?.videoId, self.consecutiveSkips < 3 else { return }
+            self.consecutiveSkips += 1
+            self.next()
+        }
+        playingObserver = app.player.$state.removeDuplicates().sink { [weak self] state in
+            if state == .playing { self?.consecutiveSkips = 0 }
         }
         endObserver = app.player.$state.removeDuplicates().sink { [weak self] state in
             if state == .ended { self?.trackEnded() }
@@ -133,6 +151,15 @@ final class MusicModel: ObservableObject {
         } catch { guard gen == generation else { return }; continuation = nil }
     }
 
+    /// Eigenständige Musiksuche (z. B. globale Suche): verändert weder `sections` noch `searchQuery`.
+    func quickSearch(_ q: String) async throws -> [MusicItem] {
+        let text = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return [] }
+        let page = MusicParser.parseSections(try await musicCall("search", [("query", .string(text))]))
+        var seen = Set<String>()
+        return page.sections.flatMap(\.items).filter { seen.insert($0.key).inserted }
+    }
+
     /// Album-, Playlist- oder Interpretenseite.
     func detail(_ browseId: String) async throws -> MusicDetail {
         MusicParser.parseDetail(try await musicCall("browse", [("browseId", .string(browseId))]))
@@ -165,6 +192,18 @@ final class MusicModel: ObservableObject {
     func previous() { run(queue.previous(positionMs: app.player.positionMs)) }
     func toggleShuffle() { queue.toggleShuffle(using: &rng) }
     func cycleRepeat() { queue.cycleRepeat() }
+
+    /// „Als Nächstes spielen“: reiht vor den kommenden Titeln ein; ohne laufende Musik startet der Titel sofort.
+    func playNext(_ song: MusicSong) { run(queue.playNext(song, using: &rng)) }
+    /// „Zur Warteschlange hinzufügen“: ans Ende; ohne laufende Musik startet der Titel sofort.
+    func enqueue(_ song: MusicSong) { run(queue.enqueue(song, using: &rng)) }
+    func jumpToQueue(_ index: Int) { run(queue.jumpTo(index)) }
+    func removeFromQueue(at index: Int) { queue.remove(at: index) }
+    /// Ziehen in der Liste (`onMove`): [destination] ist die Einfügeposition vor dem Entfernen.
+    func moveInQueue(from source: IndexSet, to destination: Int) {
+        guard let from = source.first else { return }
+        queue.move(from: from, to: destination > from ? destination - 1 : destination)
+    }
 
     /// Lädt den Liedtext des laufenden Titels (einmal je Titel; `retry` erzwingt einen neuen Versuch nach einem Fehler).
     func loadLyrics(retry: Bool = false) async {
@@ -205,10 +244,14 @@ final class MusicModel: ObservableObject {
         }
     }
 
+    static func video(_ song: MusicSong) -> VideoItem {
+        VideoItem(videoId: song.videoId, title: song.title, channelName: song.artists,
+                  thumbnailUrl: song.thumbnailUrl ?? InnerTubeParser.fallbackThumbnail(song.videoId), durationSeconds: song.durationSeconds)
+    }
+
     private func start(_ song: MusicSong) {
-        let item = VideoItem(videoId: song.videoId, title: song.title, channelName: song.artists,
-                             thumbnailUrl: song.thumbnailUrl ?? InnerTubeParser.fallbackThumbnail(song.videoId),
-                             durationSeconds: song.durationSeconds)
+        let item = Self.video(song)
+        Task { [library] in await library.recordMusicPlay(item) } // Musik-Verlauf („Zuletzt gehört“)
         app.play(item, audioOnly: true, showPlayer: false)
     }
 

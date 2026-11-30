@@ -4,7 +4,6 @@ import GuevenCore
 struct MusicView: View {
     @EnvironmentObject var music: MusicModel
     @EnvironmentObject var app: AppModel
-    @State private var query = ""
     @StateObject private var downloads = DownloadsModel()
 
     var body: some View {
@@ -32,6 +31,7 @@ struct MusicView: View {
             .downloadNotice(downloads)
             .overlay { if music.loading && music.sections.isEmpty { ProgressView() } }
             .navigationTitle("Musik")
+            .modeToolbar()
             .toolbar {
                 // Immer sichtbar (auch während der Suche), nicht nur als Listenzeile.
                 ToolbarItem(placement: .topBarTrailing) {
@@ -40,12 +40,6 @@ struct MusicView: View {
                 }
             }
             .navigationDestination(for: MusicCollection.self) { MusicDetailView(collection: $0) }
-            .searchable(text: $query, prompt: "Songs, Alben, Interpreten")
-            .onSubmit(of: .search) { Task { await music.search(query) } }
-            .onChange(of: query) { _, new in
-                // Suchfeld geleert: zurück zur Startseite (sonst bleiben alte Treffer stehen).
-                if new.isEmpty, !music.searchQuery.isEmpty { Task { await music.loadHome() } }
-            }
             .task { if music.sections.isEmpty { await music.loadHome() } }
         }
     }
@@ -87,12 +81,24 @@ struct MusicView: View {
         }
         .contentShape(Rectangle())
         if case .song(let s) = item {
-            Button { music.play(songs, index: songs.firstIndex(of: s) ?? 0) } label: { content }.buttonStyle(.plain)
+            HStack(spacing: 0) {
+                Button { music.play(songs, index: songs.firstIndex(of: s) ?? 0) } label: { content }.buttonStyle(.plain)
+                Menu { SongQueueActions(song: s, music: music); likeButton(s); downloadButton(s) } label: { MoreIcon() }
+            }
                 .swipeActions(edge: .trailing) { likeButton(s); downloadButton(s) }
-                .contextMenu { likeButton(s); downloadButton(s) }
+                .contextMenu { SongQueueActions(song: s, music: music); likeButton(s); downloadButton(s) }
         } else {
-            if case .collection(let c) = item { NavigationLink(value: c) { content } }
+            if case .collection(let c) = item {
+                NavigationLink(value: c) { content }.contextMenu { collectionDownload(c, downloads: downloads, music: music) }
+            }
         }
+    }
+}
+
+/// Langes Drücken auf Album/Playlist/Interpret: alle Titel herunterladen (nur Ton).
+@MainActor func collectionDownload(_ c: MusicCollection, downloads: DownloadsModel, music: MusicModel) -> some View {
+    Button { downloads.enqueue(collection: c, using: music) } label: {
+        Label(c.kind == .artist ? "Beliebte Titel herunterladen" : "Herunterladen", systemImage: "arrow.down.circle")
     }
 }
 
@@ -166,6 +172,7 @@ private struct VideoMiniBar: View {
             .padding(.horizontal, 12).padding(.vertical, 6)
         }
         .tint(GT.accent).background(.regularMaterial)
+        .swipeToClose { app.closePlayer() }
     }
 }
 
@@ -173,6 +180,7 @@ private struct MiniPlayerBar: View {
     let song: MusicSong
     @ObservedObject var player: PlayerManager
     @EnvironmentObject var music: MusicModel
+    @EnvironmentObject var app: AppModel
     let onOpen: () -> Void
 
     init(song: MusicSong, player: PlayerManager, onOpen: @escaping () -> Void) {
@@ -199,10 +207,12 @@ private struct MiniPlayerBar: View {
                 Button { player.toggle() } label: { PlayPauseIcon(state: player.state).font(.title2).frame(width: 44, height: 44) }
                     .accessibilityLabel(player.state == .playing ? "Pause" : "Abspielen")
                 control("forward.fill", "Nächster Titel") { music.next() }
+                control("xmark", "Wiedergabe beenden") { app.closePlayer() }
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
         }
         .tint(GT.accent).background(.regularMaterial)
+        .swipeToClose { app.closePlayer() }
     }
 
     private func control(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
@@ -216,6 +226,7 @@ struct NowPlayingView: View {
     @EnvironmentObject var music: MusicModel
     @Environment(\.dismiss) private var dismiss
     @State private var scrubbing: Double?
+    @State private var showQueue = false
     @StateObject private var downloads = DownloadsModel()
 
     init(player: PlayerManager) { self._player = ObservedObject(wrappedValue: player) }
@@ -233,6 +244,7 @@ struct NowPlayingView: View {
         .tint(GT.accent)
         .presentationDragIndicator(.visible)
         .downloadNotice(downloads)
+        .sheet(isPresented: $showQueue) { QueueView().environmentObject(music) }
         .task(id: music.queue.current?.videoId) { await music.loadLyrics() }
     }
 
@@ -257,6 +269,9 @@ struct NowPlayingView: View {
                     Button { downloads.enqueue(songs: [song]) } label: {
                         Image(systemName: "arrow.down.circle").font(.title2).frame(width: 44, height: 44)
                     }.accessibilityLabel("Titel herunterladen")
+                    Menu { SongQueueActions(song: song, music: music) } label: {
+                        Image(systemName: "ellipsis.circle").font(.title2).frame(width: 44, height: 44)
+                    }.accessibilityLabel("Weitere Aktionen")
                 }
                 if case .failed = player.state {
                     Text("Der Titel lässt sich nicht abspielen. Tippe auf „Nächster Titel“ oder versuche es später erneut.")
@@ -264,6 +279,11 @@ struct NowPlayingView: View {
                 }
                 progress
                 controls
+                Button { showQueue = true } label: {
+                    Label("Warteschlange (\(music.queue.upcoming.count))", systemImage: "list.bullet")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.bordered)
                 lyricsSection(width: w)
             }
         }
@@ -327,6 +347,51 @@ struct NowPlayingView: View {
     }
 }
 
+/// Warteschlange: laufender Titel, kommende Titel. Antippen springt dorthin, Wischen entfernt, „Bearbeiten“ erlaubt Umsortieren.
+struct QueueView: View {
+    @EnvironmentObject var music: MusicModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let song = music.queue.current {
+                    Section("Läuft jetzt") { row(song) }
+                }
+                Section("Als Nächstes") {
+                    if music.queue.upcoming.isEmpty {
+                        Text("Nichts in der Warteschlange.").foregroundStyle(GT.secondaryText)
+                    }
+                    ForEach(Array(music.queue.upcoming.enumerated()), id: \.element.videoId) { i, s in
+                        Button { music.jumpToQueue(i) } label: { row(s) }.buttonStyle(.plain)
+                            .swipeActions { Button("Entfernen", role: .destructive) { music.removeFromQueue(at: i) } }
+                    }
+                    .onMove { music.moveInQueue(from: $0, to: $1) }
+                }
+            }
+            .navigationTitle("Warteschlange")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { EditButton() }
+                ToolbarItem(placement: .topBarTrailing) { Button("Fertig") { dismiss() } }
+            }
+        }
+        .tint(GT.accent)
+    }
+
+    private func row(_ s: MusicSong) -> some View {
+        HStack(spacing: 12) {
+            AsyncImage(url: URL(string: s.thumbnailUrl ?? "")) { $0.resizable().scaledToFill() } placeholder: { Color.gray.opacity(0.2) }
+                .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading) {
+                Text(s.title).lineLimit(1)
+                if let a = s.artists { Text(a).font(.caption).foregroundStyle(GT.secondaryText).lineLimit(1) }
+            }
+            Spacer(minLength: 0)
+        }.contentShape(Rectangle())
+    }
+}
+
 /// Album, Playlist oder Interpret: Kopf, Titel zum Abspielen und weitere Abschnitte (Alben, Ähnliches).
 struct MusicDetailView: View {
     @EnvironmentObject var music: MusicModel
@@ -375,6 +440,10 @@ struct MusicDetailView: View {
                                 }.tint(GT.accent)
                                 Button { downloads.enqueue(songs: [t]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }.tint(.blue)
                             }
+                            .contextMenu {
+                                SongQueueActions(song: t, music: music)
+                                Button { downloads.enqueue(songs: [t]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }
+                            }
                         }
                     }
                 }
@@ -382,8 +451,15 @@ struct MusicDetailView: View {
                     Section(section.title) {
                         ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
                             switch item {
-                            case .collection(let c): NavigationLink(value: c) { Text(c.title).lineLimit(1) }
-                            case .song(let s): Button(s.title) { music.play([s]) }.buttonStyle(.plain)
+                            case .collection(let c):
+                                NavigationLink(value: c) { Text(c.title).lineLimit(1) }
+                                    .contextMenu { collectionDownload(c, downloads: downloads, music: music) }
+                            case .song(let s):
+                                Button(s.title) { music.play([s]) }.buttonStyle(.plain)
+                                    .contextMenu {
+                                        SongQueueActions(song: s, music: music)
+                                        Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }
+                                    }
                             }
                         }
                     }
@@ -433,6 +509,10 @@ struct FavoriteSongsView: View {
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     .swipeActions { Button("Entfernen", role: .destructive) { music.toggleFavorite(s) } }
+                    .contextMenu {
+                        SongQueueActions(song: s, music: music)
+                        Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }
+                    }
                 }
             }
         }

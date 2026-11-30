@@ -28,13 +28,21 @@ final class AppModel: ObservableObject {
     private var autoplayAllowed = false
     /// Wie oft für das aktuelle Video nach einer Ablehnung durch den Videoserver ein anderer Weg versucht wurde.
     private var routeRetries = 0
-    private var lastAudioOnly = false
+    private var lastReresolve = Date.distantPast
+    /// Für dieses Video wurde schon eine automatische Wiederherstellung versucht (höchstens eine).
+    private var recoveredFor: String?
+    /// Wird gerufen, wenn ein Titel auch nach der Wiederherstellung nicht spielt (Musik überspringt dann).
+    var onUnplayable: ((VideoItem) -> Void)?
+    private var failureObserver: AnyCancellable?
+    /// Läuft gerade nur der Ton (Musik oder „Nur Ton“ im Video-Player)?
+    @Published private(set) var lastAudioOnly = false
 
     init() {
         player.onRouteRejected = { [weak self] label, _ in self?.retryWithNextRoute(label) ?? false }
         player.onPosition = { [weak self] ms in self?.handleSkip(ms) }
         endObserver = player.$state.removeDuplicates().sink { [weak self] state in
             if state == .ended { self?.playNextInQueue() }
+            if case .failed = state { self?.handleFailure() }
         }
     }
 
@@ -85,6 +93,7 @@ final class AppModel: ObservableObject {
             autoplayAllowed = !audioOnly && !keepQueue
         }
         lastAudioOnly = audioOnly
+        if !isRouteRetry, current?.videoId != item.videoId { recoveredFor = nil }
         current = item
         skipPlanner = nil; skipPrompt = nil; captions = []
         playbackError = nil
@@ -110,8 +119,8 @@ final class AppModel: ObservableObject {
                 Task { await self.loadSponsorSegments(item.videoId) }
                 // `await` darf nicht in einem `??`-Autoclosure stehen: darum ausgeschrieben.
                 let resume: Int64
-                if audioOnly { resume = 0 }
-                else if let startAtMs { resume = startAtMs }
+                if let startAtMs { resume = startAtMs }
+                else if audioOnly { resume = 0 }
                 else { resume = await env.library.resumePositionMs(item.videoId) }
                 // Ein neueres play() darf nicht von diesem veralteten Aufruf überschrieben werden.
                 try Task.checkCancellation()
@@ -121,8 +130,42 @@ final class AppModel: ObservableObject {
             } catch is CancellationError {
             } catch {
                 playbackError = Self.describe(error)
+                handleFailure()
             }
         }
+    }
+
+    /// Automatisch: erst einmal neu auflösen (anderer Weg, frische URLs); hilft das nicht, meldet `onUnplayable`
+    /// (Musik springt weiter, Video zeigt den eingebetteten Player).
+    private func handleFailure() {
+        guard let item = current else { return }
+        if recoveredFor != item.videoId {
+            recoveredFor = item.videoId
+            reresolve(force: true)
+        } else {
+            onUnplayable?(item)
+        }
+    }
+
+    /// „Neu auflösen“: Zwischenspeicher dieses Videos verwerfen und an derselben Stelle neu starten.
+    func reresolve(force: Bool = false) {
+        // Abkühlzeit: wiederholtes Tippen darf keine Anfragewelle (Bot-Muster) auslösen.
+        guard let item = current, force || Date().timeIntervalSince(lastReresolve) > 30 else { playbackError = playbackError ?? "Bitte kurz warten (30 s) vor dem nächsten Neu-Auflösen."; return }
+        lastReresolve = Date()
+        let pos = player.positionMs, audioOnly = lastAudioOnly, show = showPlayer
+        Task { [weak self] in
+            guard let self else { return }
+            await env.resolver.invalidate(item.videoId)
+            play(item, audioOnly: audioOnly, showPlayer: show, keepQueue: true, startAtMs: pos)
+        }
+    }
+
+    /// Video ↔ „Nur Ton“ umschalten, an derselben Stelle; Warteschlange und Autoplay bleiben erhalten.
+    func setAudioOnly(_ on: Bool) {
+        guard let item = current, !item.isLive, on != lastAudioOnly else { return }
+        let position = player.positionMs, auto = autoplayAllowed
+        play(item, audioOnly: on, showPlayer: showPlayer, keepQueue: true, startAtMs: position)
+        autoplayAllowed = auto
     }
 
     /// Der Videoserver hat die Streams eines Wegs abgelehnt: Weg sperren, neu auflösen (nächster Weg), höchstens zweimal.

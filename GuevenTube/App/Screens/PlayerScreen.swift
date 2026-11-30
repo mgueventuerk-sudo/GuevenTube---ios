@@ -33,6 +33,8 @@ struct PlayerActions {
     var showTranscript: () -> Void = {}
     var showComments: () -> Void = {}
     var showChat: () -> Void = {}
+    var toggleAudioOnly: () -> Void = {}
+    var showAlternatives: () -> Void = {}
 }
 
 /// Reine Darstellung des Players (ohne AVPlayer): Hochformat = Bild oben, Details darunter; Querformat = Bild füllt den Schirm.
@@ -47,15 +49,19 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
     let skipLabel: String?
     let actions: PlayerActions
     var related: [VideoItem] = []
+    var audioOnly = false
+    var diagnostics: String? = nil
+    var pathLabel: String? = nil
     let surface: Surface
     let playlistMenu: Playlist
     let downloadMenu: Download
 
     init(isLandscape: Bool, video: VideoItem, hasCaptions: Bool, qualityText: String?, errorText: String?, isLoading: Bool,
-         skipLabel: String?, actions: PlayerActions, related: [VideoItem] = [],
+         skipLabel: String?, actions: PlayerActions, related: [VideoItem] = [], audioOnly: Bool = false, diagnostics: String? = nil, pathLabel: String? = nil,
          @ViewBuilder surface: () -> Surface, @ViewBuilder playlistMenu: () -> Playlist, @ViewBuilder downloadMenu: () -> Download) {
         self.isLandscape = isLandscape; self.video = video; self.hasCaptions = hasCaptions; self.qualityText = qualityText
-        self.errorText = errorText; self.isLoading = isLoading; self.skipLabel = skipLabel; self.actions = actions; self.related = related
+        self.errorText = errorText; self.isLoading = isLoading; self.skipLabel = skipLabel; self.actions = actions; self.related = related; self.audioOnly = audioOnly
+        self.diagnostics = diagnostics; self.pathLabel = pathLabel
         self.surface = surface(); self.playlistMenu = playlistMenu(); self.downloadMenu = downloadMenu()
     }
 
@@ -94,6 +100,12 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
                 OrientationControl.request(isLandscape ? .portrait : .landscape)
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            if let pathLabel {
+                Text(pathLabel).font(.caption2.weight(.semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 4).background(.black.opacity(0.55), in: Capsule()).padding(8)
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             if let skipLabel {
                 Button(skipLabel, action: actions.skip).buttonStyle(.borderedProminent).padding(.trailing, 12).padding(.bottom, 56)
@@ -117,6 +129,11 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
                 Text(video.title).font(.headline).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                 channelRow
                 if let qualityText { Text(qualityText).font(.caption).foregroundStyle(GT.secondaryText) }
+                if let diagnostics {
+                    DisclosureGroup("Details zum Fehler") {
+                        Text(diagnostics).font(.system(.caption2, design: .monospaced)).foregroundStyle(GT.secondaryText).textSelection(.enabled)
+                    }.font(.caption)
+                }
                 chips
                 if !related.isEmpty {
                     Text("Empfohlen").font(.headline).padding(.top, 12)
@@ -149,6 +166,10 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                if !video.isLive {
+                    ChipButton(title: audioOnly ? "Mit Bild" : "Nur Ton", systemImage: audioOnly ? "play.rectangle" : "headphones", action: actions.toggleAudioOnly)
+                }
+                ChipButton(title: "Anderer Weg", systemImage: "arrow.triangle.branch", action: actions.showAlternatives)
                 ChipButton(title: "Später ansehen", systemImage: "clock", action: actions.watchLater)
                 playlistMenu
                 downloadMenu
@@ -161,6 +182,30 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
     }
 }
 
+/// „Nur Ton“: Cover statt Bild, mit eigener Steuerung (der System-Player zeigt bei reinem Ton keine).
+struct AudioOnlySurface: View {
+    let url: String
+    @ObservedObject var player: PlayerManager
+    @State private var scrubbing: Double?
+
+    var body: some View {
+        ZStack {
+            AsyncImage(url: URL(string: url)) { $0.resizable().scaledToFill() } placeholder: { Color.black }
+                .blur(radius: 24).opacity(0.5).clipped()
+            VStack(spacing: 10) {
+                Label("Nur Ton", systemImage: "headphones").font(.subheadline.weight(.semibold))
+                Button { player.toggle() } label: { PlayPauseIcon(state: player.state).font(.system(size: 36)).frame(width: 64, height: 64) }
+                    .accessibilityLabel(player.state == .playing ? "Pause" : "Abspielen")
+                Slider(value: Binding(get: { scrubbing ?? Double(player.positionMs) }, set: { scrubbing = $0 }),
+                       in: 0...Double(max(1, player.durationMs))) { editing in
+                    if !editing, let s = scrubbing { player.seek(toMs: Int64(s)); scrubbing = nil }
+                }
+                .disabled(player.durationMs <= 0).accessibilityLabel("Position").padding(.horizontal, 24)
+            }.foregroundStyle(.white)
+        }
+    }
+}
+
 struct PlayerScreen: View {
     @EnvironmentObject var app: AppModel
     @ObservedObject var player: PlayerManager
@@ -168,6 +213,11 @@ struct PlayerScreen: View {
     @State private var showTranscript = false
     @State private var showComments = false
     @State private var showChat = false
+    @State private var showAlternatives = false
+    /// "auto": eigener Player, bei Ausfall eingebettet; "embedded": immer eingebettet.
+    @AppStorage("playbackPath") private var playbackPath = "auto"
+    @State private var manualEmbedded = false
+    private var useEmbedded: Bool { manualEmbedded || playbackPath == "embedded" || errorText != nil }
 
     var body: some View {
         GeometryReader { geo in
@@ -176,16 +226,23 @@ struct PlayerScreen: View {
                 if let v = app.current {
                     PlayerContent(
                         isLandscape: landscape, video: v, hasCaptions: !app.captions.isEmpty,
-                        qualityText: player.plan.map { $0.qualityLabel + ($0.throttled ? " · gedrosselt" : "") + (player.startTiming.map { " · " + $0 } ?? "") },
-                        errorText: errorText, isLoading: { if case .loading = player.state { return true } else { return false } }(),
+                        qualityText: errorText != nil ? Self.friendlyError : useEmbedded ? "Eingebetteter YouTube-Player: Warteschlange, Hintergrund und Nur-Ton sind hier nicht verfügbar." : player.plan.map { $0.qualityLabel + ($0.throttled ? " · gedrosselt" : "") + (player.startTiming.map { " · " + $0 } ?? "") },
+                        errorText: nil, isLoading: { if case .loading = player.state { return true } else { return false } }(),
                         skipLabel: app.skipPrompt.map { "\($0.category.displayName) überspringen" },
                         actions: PlayerActions(
                             close: { app.closePlayer() }, minimize: { app.showPlayer = false }, skip: { app.skipPrompted() },
                             openChannel: { if let id = v.channelId, let name = v.channelName { app.channelRoute = ChannelRef(channelId: id, name: name) } },
                             watchLater: { Task { await AppEnvironment.shared.library.addToWatchLater(v) } },
-                            showTranscript: { showTranscript = true }, showComments: { showComments = true }, showChat: { showChat = true }),
+                            showTranscript: { showTranscript = true }, showComments: { showComments = true }, showChat: { showChat = true },
+                            toggleAudioOnly: { app.setAudioOnly(!app.lastAudioOnly) },
+                            showAlternatives: { showAlternatives = true }),
                         related: app.related,
-                        surface: { SystemPlayer(player: player.player) },
+                        audioOnly: app.lastAudioOnly,
+                        diagnostics: errorText, pathLabel: useEmbedded ? "Eingebettet" : nil,
+                        surface: {
+                            if useEmbedded { EmbeddedYouTubeView(videoId: v.videoId) }
+                            else if app.lastAudioOnly { AudioOnlySurface(url: v.thumbnailUrl, player: player) } else { SystemPlayer(player: player.player) }
+                        },
                         playlistMenu: {
                             AddToPlaylistMenu(video: v) { ChipLabel(title: "Playlist", systemImage: "text.badge.plus") }
                         },
@@ -205,6 +262,10 @@ struct PlayerScreen: View {
             .statusBarHidden(landscape)
             .persistentSystemOverlays(landscape ? .hidden : .automatic)
         }
+        .sheet(isPresented: $showAlternatives) {
+            if let v = app.current { AlternativePlaybackSheet(video: v, embedded: $manualEmbedded) { app.reresolve() }.environmentObject(app) }
+        }
+        .onChange(of: useEmbedded) { _, on in if on { player.pause() } }
         .sheet(isPresented: $showTranscript) { TranscriptView().environmentObject(app) }
         .sheet(isPresented: $showComments) { if let v = app.current { CommentsView(videoId: v.videoId) } }
         .sheet(isPresented: $showChat) { if let v = app.current { LiveChatView(videoId: v.videoId) } }
@@ -213,6 +274,8 @@ struct PlayerScreen: View {
                 .environmentObject(app)
         }
     }
+
+    static let friendlyError = "Dieses Video lässt sich über den eigenen Player gerade nicht laden. Ich habe es eingebettet geöffnet; über „Anderer Weg“ kannst du einen anderen Weg wählen."
 
     private var errorText: String? {
         if let e = app.playbackError { return e }
