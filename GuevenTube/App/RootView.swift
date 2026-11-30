@@ -53,6 +53,13 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { link.suspendForBackground(); Task { await WidgetBridge.refresh() } } else if phase == .active { link.resumeFromBackground() }
         }
+        .task {
+            // Startargument `-screenshotPlay <ID>` (nur CI-Bildschirmfotos): Video direkt öffnen.
+            if let id = UserDefaults.standard.string(forKey: "screenshotPlay"), !id.isEmpty {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                app.play(VideoItem(videoId: id, title: id, thumbnailUrl: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"))
+            }
+        }
         .onOpenURL { url in
             switch DeepLink.parse(url.absoluteString) {
             case .play(let id, let start)?:

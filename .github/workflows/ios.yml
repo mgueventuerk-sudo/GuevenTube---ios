@@ -103,10 +103,7 @@ jobs:
           snap start-musik -tab 0 -appMode music
           snap suche -tab 1 -screenshotQuery "Daft Punk"
           snap mediathek -tab 2
-          xcrun simctl terminate "$PH" "$BID" 2>/dev/null || true
-          xcrun simctl launch "$PH" "$BID" -modeHintSeen YES -tab 0; sleep 10
-          xcrun simctl openurl "$PH" "gueventube://play?v=dQw4w9WgXcQ"; sleep 40
-          xcrun simctl io "$PH" screenshot shots/iphone-player.png
+          snap player -tab 0 -screenshotPlay dQw4w9WgXcQ
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: GuevenTube-simulator-shots, path: shots, if-no-files-found: ignore }

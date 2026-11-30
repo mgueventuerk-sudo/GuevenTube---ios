@@ -158,7 +158,7 @@ struct SearchView: View {
         case .row(let title, let items, _):
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline).padding(.horizontal, GT.Metric.page).padding(.top, 8)
-                ForEach(items, id: \.videoId) { VideoRow(item: $0, style: .compact) }
+                ForEach(items, id: \.videoId) { VideoRow(item: $0, style: .compact).padding(.horizontal, GT.Metric.page) }
             }
             .listRowInsets(EdgeInsets()).listRowBackground(GT.background)
         }
