@@ -25,8 +25,10 @@ struct TVAccountView: View {
                 }
                 Section("Kindermodus") {
                     Toggle("Kindermodus (Limit und Schlafenszeit)", isOn: Binding(get: { settings.settings.kidsMode }, set: { v in settings.change { $0.kidsMode = v } }))
-                    Stepper("Tageslimit: \(settings.settings.kidsDailyLimitMinutes == 0 ? "aus" : "\(settings.settings.kidsDailyLimitMinutes) min")",
-                            value: Binding(get: { settings.settings.kidsDailyLimitMinutes }, set: { v in settings.change { $0.kidsDailyLimitMinutes = v } }), in: 0...480, step: 15)
+                    Picker("Tageslimit", selection: Binding(get: { settings.settings.kidsDailyLimitMinutes }, set: { v in settings.change { $0.kidsDailyLimitMinutes = v } })) {
+                        Text("aus").tag(0)
+                        ForEach([30, 60, 90, 120, 180, 240], id: \.self) { Text("\($0) min").tag($0) }
+                    }
                     Text("Die PIN legst du auf dem iPhone fest.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Wiedergabe") {
