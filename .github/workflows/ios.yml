@@ -61,3 +61,40 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :DTPlatformName" build/Payload/*.app/Info.plist || true
       - uses: actions/upload-artifact@v4
         with: { name: GuevenTubeTV-ipa, path: "build/GuevenTubeTV-unsigned.ipa\nbuild/SHA256SUMS-tv.txt" }
+  screens:
+    # Echte Bildschirmfotos der App im Simulator (Apple TV: Reiter 0/2/3/4, iPhone: Start). Nur Anschauungsmaterial, kein Test.
+    runs-on: macos-15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kennungen einsetzen (Repository-Secrets)
+        env:
+          YT_TV_CLIENT_ID: ${{ secrets.YT_TV_CLIENT_ID }}
+          YT_TV_CLIENT_SECRET: ${{ secrets.YT_TV_CLIENT_SECRET }}
+          YT_WEB_API_KEY: ${{ secrets.YT_WEB_API_KEY }}
+        run: sh scripts/inject-secrets.sh
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Bauen (tvOS- und iPhone-Simulator)
+        run: |
+          xcodebuild build -project GuevenTube.xcodeproj -scheme GuevenTubeTV -destination "generic/platform=tvOS Simulator" -derivedDataPath build/dd-tv CODE_SIGNING_ALLOWED=NO
+          xcodebuild build -project GuevenTube.xcodeproj -scheme GuevenTube -destination "generic/platform=iOS Simulator" -derivedDataPath build/dd-ios CODE_SIGNING_ALLOWED=NO
+      - name: Bildschirmfotos
+        run: |
+          mkdir -p shots
+          TV=$(xcrun simctl list devices available | grep "Apple TV" | grep -m1 -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
+          PH=$(xcrun simctl list devices available iPhone | grep -m1 -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
+          echo "TV=$TV PHONE=$PH"
+          xcrun simctl boot "$TV"; xcrun simctl install "$TV" build/dd-tv/Build/Products/Debug-appletvsimulator/GuevenTubeTV.app
+          for t in 0 2 3 4; do
+            xcrun simctl terminate "$TV" de.gueventube.tv 2>/dev/null || true
+            xcrun simctl launch "$TV" de.gueventube.tv -tab $t; sleep 30
+            xcrun simctl io "$TV" screenshot "shots/tv-tab$t.png"
+          done
+          xcrun simctl boot "$PH"; xcrun simctl install "$PH" build/dd-ios/Build/Products/Debug-iphonesimulator/GuevenTube.app
+          BID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" build/dd-ios/Build/Products/Debug-iphonesimulator/GuevenTube.app/Info.plist)
+          xcrun simctl launch "$PH" "$BID"; sleep 30
+          xcrun simctl io "$PH" screenshot shots/iphone-start.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: GuevenTube-simulator-shots, path: shots, if-no-files-found: ignore }

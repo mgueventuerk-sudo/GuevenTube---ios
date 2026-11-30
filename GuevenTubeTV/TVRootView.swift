@@ -13,7 +13,8 @@ struct TVRootView: View {
         _music = StateObject(wrappedValue: MusicModel(app: a))
     }
 
-    @State private var tab = 0
+    /// Startreiter; `-tab N` als Startargument dient der CI für Bildschirmfotos.
+    @State private var tab = UserDefaults.standard.integer(forKey: "tab")
 
     var body: some View {
         TabView(selection: $tab) {
