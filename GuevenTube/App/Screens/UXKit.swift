@@ -62,7 +62,10 @@ final class NetworkMonitor: ObservableObject {
     }
 }
 
-final class TabRouter: ObservableObject { @Published var tab = 0 }
+final class TabRouter: ObservableObject {
+    /// `-tab N` als Startargument (nur für Bildschirmfotos in der CI); ohne Argument immer Start.
+    @Published var tab = UserDefaults.standard.integer(forKey: "tab")
+}
 
 /// Wischen nach unten schließt eine Mini-Leiste (Video und Musik gleich).
 extension View {

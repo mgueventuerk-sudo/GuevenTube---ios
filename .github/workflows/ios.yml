@@ -93,8 +93,20 @@ jobs:
           done
           xcrun simctl bootstatus "$PH" -b; xcrun simctl install "$PH" build/dd-ios/Build/Products/Debug-iphonesimulator/GuevenTube.app
           BID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" build/dd-ios/Build/Products/Debug-iphonesimulator/GuevenTube.app/Info.plist)
-          xcrun simctl launch "$PH" "$BID"; sleep 30
-          xcrun simctl io "$PH" screenshot shots/iphone-start.png
+          snap() { # Name, Startargumente...
+            n=$1; shift
+            xcrun simctl terminate "$PH" "$BID" 2>/dev/null || true
+            xcrun simctl launch "$PH" "$BID" -modeHintSeen YES "$@"; sleep 30
+            xcrun simctl io "$PH" screenshot "shots/iphone-$n.png"
+          }
+          snap start-video -tab 0
+          snap start-musik -tab 0 -appMode music
+          snap suche -tab 1 -screenshotQuery "Daft Punk"
+          snap mediathek -tab 2
+          xcrun simctl terminate "$PH" "$BID" 2>/dev/null || true
+          xcrun simctl launch "$PH" "$BID" -modeHintSeen YES -tab 0; sleep 10
+          xcrun simctl openurl "$PH" "gueventube://play?v=dQw4w9WgXcQ"; sleep 40
+          xcrun simctl io "$PH" screenshot shots/iphone-player.png
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: GuevenTube-simulator-shots, path: shots, if-no-files-found: ignore }

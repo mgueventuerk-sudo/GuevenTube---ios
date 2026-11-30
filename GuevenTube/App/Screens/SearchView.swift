@@ -63,7 +63,11 @@ struct SearchView: View {
             .downloadNotice(downloads)
             .navigationTitle("Suche")
             .modeToolbar(picker: false)
-            .task { recent = await library.recentSearches() }
+            .task {
+                recent = await library.recentSearches()
+                // Startargument `-screenshotQuery …` (nur CI-Bildschirmfotos): Suche automatisch ausführen.
+                if query.isEmpty, let q = UserDefaults.standard.string(forKey: "screenshotQuery"), !q.isEmpty { query = q; await run(q) }
+            }
             .navigationDestination(for: MusicCollection.self) { MusicDetailView(collection: $0) }
             .searchable(text: $query, prompt: "Videos & Musik suchen")
             .searchScopes($scope) { ForEach(Scope.allCases) { Text($0.rawValue).tag($0) } }
