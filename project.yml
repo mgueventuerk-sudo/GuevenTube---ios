@@ -89,6 +89,7 @@ targets:
           - Design/Theme.swift
           - Design/GTError.swift
           - Design/ChannelRef.swift
+          - Services/FreshInstall.swift
           - Services/SolverFactory.swift
           - Services/UserDefaultsStores.swift
           - Services/FeedDiskCache.swift

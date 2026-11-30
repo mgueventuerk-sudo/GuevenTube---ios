@@ -35,6 +35,8 @@ final class AppEnvironment: @unchecked Sendable {
     static let shared = AppEnvironment()
 
     private init() {
+        // Der Schlüsselbund überlebt das Löschen der App: Beim ersten Start nach einer Neuinstallation wird er geleert.
+        FreshInstall.wipeKeychainIfNeeded()
         let fm = FileManager.default
         // tvOS darf nur in Caches dauerhaft schreiben (Application Support ist nicht beschreibbar): alles liegt dort.
         let caches = (try? fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)) ?? fm.temporaryDirectory

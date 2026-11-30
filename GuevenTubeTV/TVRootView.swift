@@ -29,6 +29,12 @@ struct TVRootView: View {
         .fullScreenCover(item: Binding(get: { app.showPlayer ? nil : app.channelRoute }, set: { app.channelRoute = $0 })) { c in
             TVChannelView(channel: c).environmentObject(app).environmentObject(music)
         }
+        // Player zu (Zurück, Menü-Taste, Schließen): Video aus, nur Musik darf weiterlaufen.
+        .onChange(of: app.showPlayer) { old, new in
+            guard old, !new else { return }
+            let isMusic = music.queue.current != nil && music.queue.current?.videoId == app.current?.videoId
+            if !isMusic { app.closePlayer() }
+        }
         .overlay { TVKidsLock().environmentObject(kids) }
         .task { kids.start(player: app.player); await kids.refreshPin() }
         .overlay(alignment: .bottom) { TVMiniPlayer().environmentObject(app).environmentObject(music) }
