@@ -4,6 +4,7 @@ import GuevenCore
 /// Konto: Anmeldung per Gerätecode (Code am Handy/Rechner unter google.com/device eingeben); tvOS hat keinen WebView und keine Kamera.
 struct TVAccountView: View {
     @StateObject private var account = AccountModel()
+    @StateObject private var settings = SettingsModel()
     @AppStorage("preferredPlayerClient") private var pinned = ""
     @State private var choices: [(id: String, label: String)] = []
 
@@ -22,6 +23,14 @@ struct TVAccountView: View {
                     }
                     signIn
                 }
+                Section("Kindermodus") {
+                    Toggle("Kindermodus (Limit und Schlafenszeit)", isOn: Binding(get: { settings.settings.kidsMode }, set: { v in settings.change { $0.kidsMode = v } }))
+                    Picker("Tageslimit", selection: Binding(get: { settings.settings.kidsDailyLimitMinutes }, set: { v in settings.change { $0.kidsDailyLimitMinutes = v } })) {
+                        Text("aus").tag(0)
+                        ForEach([30, 60, 90, 120, 180, 240], id: \.self) { Text("\($0) min").tag($0) }
+                    }
+                    Text("Die PIN legst du auf dem iPhone fest.").font(.footnote).foregroundStyle(.secondary)
+                }
                 Section("Wiedergabe") {
                     Picker("Weg", selection: $pinned) {
                         Text("Automatisch").tag("")
@@ -31,7 +40,7 @@ struct TVAccountView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            .task { await account.refresh(); choices = await AppEnvironment.shared.resolver.clientChoices() }
+            .task { await settings.load(); await account.refresh(); choices = await AppEnvironment.shared.resolver.clientChoices() }
         }
     }
 

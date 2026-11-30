@@ -4,50 +4,37 @@ import GuevenCore
 struct TVMusicView: View {
     @EnvironmentObject var music: MusicModel
     @EnvironmentObject var app: AppModel
+    @State private var path: [MusicCollection] = []
+    @State private var query = ""
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
+                    if !query.isEmpty || !music.searchQuery.isEmpty {
+                        Picker("Filter", selection: Binding(get: { music.filter }, set: { f in Task { await music.setFilter(f) } })) {
+                            ForEach(MusicModel.SearchFilter.allCases) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                    }
                     if let e = music.error { Text(e).foregroundStyle(.secondary) }
-                    ForEach(Array(music.sections.enumerated()), id: \.offset) { _, section in
-                        sectionView(section)
+                    TVMusicSectionsView(sections: music.sections)
+                    if music.continuation != nil {
+                        Button { Task { await music.loadMore() } } label: {
+                            HStack { if music.loadingMore { ProgressView() }; Text("Mehr laden").padding(10) }
+                        }
                     }
                 }
                 .tvPage().padding(.vertical, 30)
             }
             .overlay { if music.loading && music.sections.isEmpty { ProgressView() } }
+            .searchable(text: $query, prompt: "Musik suchen")
+            .onSubmit(of: .search) { Task { await music.search(query) } }
+            .onChange(of: query) { _, new in if new.isEmpty, !music.searchQuery.isEmpty { Task { await music.loadHome() } } }
             .navigationDestination(for: MusicCollection.self) { TVMusicDetailView(collection: $0) }
             .task { if music.sections.isEmpty { await music.loadHome() } }
         }
-    }
-
-    @ViewBuilder private func sectionView(_ section: MusicSection) -> some View {
-        let songs = section.items.compactMap { item -> MusicSong? in if case .song(let s) = item { return s }; return nil }
-        let collections = section.items.compactMap { item -> MusicCollection? in if case .collection(let c) = item { return c }; return nil }
-        if !section.title.isEmpty { Text(section.title).font(.title3.weight(.semibold)) }
-        if !collections.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 36) {
-                    ForEach(collections, id: \.browseId) { c in
-                        NavigationLink(value: c) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                AsyncImage(url: URL(string: c.thumbnailUrl ?? "")) { phase in
-                                    if case .success(let image) = phase { image.resizable().aspectRatio(contentMode: .fill) } else { GT.surface }
-                                }
-                                .frame(width: 260, height: 260).clipped()
-                                Text(c.title).font(.callout.weight(.semibold)).lineLimit(1).frame(width: 260, alignment: .leading)
-                            }
-                        }
-                        .buttonStyle(.card)
-                    }
-                }
-                .padding(.vertical, 30)
-            }
-        }
-        ForEach(Array(songs.enumerated()), id: \.offset) { i, s in
-            TVSongRow(song: s) { music.play(songs, index: i) }
-        }
+        .environment(\.tvOpenCollection) { path.append($0) }
     }
 }
 
@@ -62,12 +49,18 @@ struct TVMusicDetailView: View {
             VStack(alignment: .leading, spacing: 20) {
                 Text(detail?.title.isEmpty == false ? detail!.title : collection.title).font(.title2.bold())
                 if let error { Text(error).foregroundStyle(.secondary) }
-                if let d = detail, !d.tracks.isEmpty {
-                    Button { music.play(d.tracks, index: 0) } label: { Label("Alle abspielen", systemImage: "play.fill").padding(10) }
-                    ForEach(Array(d.tracks.enumerated()), id: \.offset) { i, s in
-                        TVSongRow(song: s) { music.play(d.tracks, index: i) }
+                if let d = detail {
+                    if !d.tracks.isEmpty {
+                        HStack {
+                            Button { music.play(d.tracks, index: 0) } label: { Label("Alle abspielen", systemImage: "play.fill").padding(10) }
+                            Button { music.play(d.tracks, index: 0); music.toggleShuffle() } label: { Label("Zufällig", systemImage: "shuffle").padding(10) }
+                        }
+                        ForEach(Array(d.tracks.enumerated()), id: \.offset) { i, s in
+                            TVSongRow(song: s) { music.play(d.tracks, index: i) }
+                        }
                     }
-                } else if detail == nil && error == nil { ProgressView() }
+                    TVMusicSectionsView(sections: d.sections)
+                } else if error == nil { ProgressView() }
             }
             .tvPage().padding(.vertical, 30)
         }

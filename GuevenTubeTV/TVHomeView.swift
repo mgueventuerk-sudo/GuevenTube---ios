@@ -6,11 +6,13 @@ struct TVHomeView: View {
     @State private var shelves: [Shelf] = []
     @State private var loading = false
     @State private var error: String?
+    @State private var signedIn = true
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
+                    if !signedIn { Text("Tipp: Unter „Konto“ per Gerätecode anmelden – ohne Anmeldung ist die Wiedergabe auf Apple TV weniger zuverlässig.").font(.callout).foregroundStyle(.secondary).tvPage() }
                     if let error { Text(error).font(.callout).foregroundStyle(.secondary).tvPage() }
                     ForEach(Array(shelves.enumerated()), id: \.offset) { _, shelf in
                         TVShelfRow(title: shelf.title, items: shelf.items)
@@ -19,6 +21,7 @@ struct TVHomeView: View {
             }
             .overlay { if loading && shelves.isEmpty { ProgressView() } }
             .task {
+                signedIn = !(await app.env.accounts.allAccounts()).isEmpty
                 guard shelves.isEmpty else { return }
                 if let cached = await Task.detached(operation: { FeedDiskCache.load() }).value, shelves.isEmpty { shelves = cached }
                 await load()
