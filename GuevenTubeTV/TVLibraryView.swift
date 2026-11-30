@@ -7,6 +7,7 @@ struct TVLibraryView: View {
     @State private var continueWatching: [VideoItem] = []
     @State private var watchLater: [VideoItem] = []
     @State private var subs: [LocalSubscription] = []
+    @State private var history: [VideoItem] = []
     @State private var playlists: [LocalPlaylistWithCount] = []
     private let library = AppEnvironment.shared.library
 
@@ -16,6 +17,7 @@ struct TVLibraryView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     if !continueWatching.isEmpty { TVShelfRow(title: "Weiterschauen", items: continueWatching) }
                     if !watchLater.isEmpty { TVShelfRow(title: "Später ansehen", items: watchLater) }
+    if !history.isEmpty { TVShelfRow(title: "Verlauf (YouTube)", items: history) }
                     if !subs.isEmpty {
                         Text("Abos").font(.title3.weight(.semibold)).padding(.leading, 80)
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -52,6 +54,9 @@ struct TVLibraryView: View {
             }
             .task {
                 await reload()
+                if let json = try? await app.env.innerTube.browse(browseId: InnerTubeService.browseHistory) {
+                    history = Array(InnerTubeParser.parseFeed(json, defaultShelfTitle: "Verlauf").shelves.flatMap(\.items).prefix(30))
+                }
                 await music.reloadFavorites(); await music.reloadPlaylists()
                 for await _ in await library.updates() { await reload() }
             }

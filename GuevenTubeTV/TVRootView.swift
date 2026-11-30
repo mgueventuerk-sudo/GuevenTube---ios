@@ -4,6 +4,7 @@ import GuevenCore
 struct TVRootView: View {
     @StateObject private var app: AppModel
     @StateObject private var music: MusicModel
+    @StateObject private var kids = KidsModel()
     private static let sharedApp = AppModel()
 
     init() {
@@ -28,6 +29,8 @@ struct TVRootView: View {
         .fullScreenCover(item: Binding(get: { app.showPlayer ? nil : app.channelRoute }, set: { app.channelRoute = $0 })) { c in
             TVChannelView(channel: c).environmentObject(app).environmentObject(music)
         }
+        .overlay { TVKidsLock().environmentObject(kids) }
+        .task { kids.start(player: app.player); await kids.refreshPin() }
         .overlay(alignment: .bottom) { TVMiniPlayer().environmentObject(app).environmentObject(music) }
     }
 }
@@ -49,6 +52,31 @@ struct TVMiniPlayer: View {
                 .padding(.horizontal, 24).padding(.vertical, 10)
             }
             .buttonStyle(.card).padding(.horizontal, 80).padding(.bottom, 12)
+        }
+    }
+}
+
+/// Sperrbild bei Tageslimit/Schlafenszeit; Entsperren mit der Profil-PIN (30 Minuten).
+struct TVKidsLock: View {
+    @EnvironmentObject var kids: KidsModel
+    @State private var pin = ""
+    @State private var error: String?
+    var body: some View {
+        if let block = kids.block {
+            ZStack {
+                Color.black.opacity(0.95).ignoresSafeArea()
+                VStack(spacing: 24) {
+                    Image(systemName: "lock.fill").font(.system(size: 80))
+                    Text(block.reason).font(.title2).multilineTextAlignment(.center)
+                    if kids.hasPin {
+                        SecureField("PIN", text: $pin).frame(width: 400)
+                        Button("Entsperren") { Task { error = await kids.unlock(pin: pin); pin = "" } }
+                    } else {
+                        Text("Keine PIN gesetzt. Setze sie auf dem iPhone.").foregroundStyle(.secondary)
+                    }
+                    if let error { Text(error).foregroundStyle(.red) }
+                }
+            }
         }
     }
 }
