@@ -103,4 +103,5 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.gueventube.tv
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "3"
