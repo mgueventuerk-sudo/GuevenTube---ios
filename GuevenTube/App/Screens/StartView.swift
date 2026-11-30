@@ -60,10 +60,14 @@ struct StartView: View {
         do {
             let json = try await app.env.innerTube.browse(browseId: "default")
             let page = InnerTubeParser.parseFeed(json, defaultShelfTitle: "Empfohlen")
-            shelves = page.shelves; continuation = page.continuation
-            let toSave = page
-            Task.detached { FeedDiskCache.save(toSave) }
-            error = page.shelves.isEmpty ? "Keine Videos erhalten." : nil
+            if !page.shelves.isEmpty {
+                shelves = page.shelves; continuation = page.continuation
+                let toSave = page
+                Task.detached { FeedDiskCache.save(toSave) }
+                error = nil
+            } else {
+                error = shelves.isEmpty ? "Keine Videos erhalten." : "Aktuelle Videos nicht erhalten – gespeicherter Stand wird gezeigt."
+            }
         } catch {
             self.error = GTError.text(error)
         }
