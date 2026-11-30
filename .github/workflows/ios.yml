@@ -86,7 +86,7 @@ jobs:
           PH=$(xcrun simctl list devices available iPhone | grep -m1 -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
           echo "TV=$TV PHONE=$PH"
           xcrun simctl bootstatus "$TV" -b; xcrun simctl install "$TV" build/dd-tv/Build/Products/Debug-appletvsimulator/GuevenTubeTV.app
-          for t in 0 2 3 4; do
+          for t in 2 0 3 4; do
             xcrun simctl terminate "$TV" de.gueventube.tv 2>/dev/null || true
             xcrun simctl launch "$TV" de.gueventube.tv -tab $t; sleep 30
             xcrun simctl io "$TV" screenshot "shots/tv-tab$t.png"
