@@ -26,7 +26,7 @@ struct TVPlayerView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            TVBackdrop()
             if isMusic { TVNowPlayingView(player: player) }
             else { TVAVPlayer(player: player).ignoresSafeArea() }
             if let e = app.playbackError {
@@ -79,13 +79,10 @@ struct TVNowPlayingView: View {
         let song = music.queue.current
         HStack(alignment: .top, spacing: 60) {
             VStack(spacing: 24) {
-                AsyncImage(url: URL(string: song?.thumbnailUrl ?? "")) { phase in
-                    if case .success(let image) = phase { image.resizable().aspectRatio(contentMode: .fill) } else { GT.surface }
-                }
-                .frame(width: 560, height: 560).clipped().clipShape(RoundedRectangle(cornerRadius: 24))
+                TVThumb(url: song?.thumbnailUrl, aspect: 1).frame(width: 560, height: 560)
                 Text(song?.title ?? "").font(.title2.bold()).lineLimit(2).multilineTextAlignment(.center)
                 Text(song?.artists ?? "").font(.title3).foregroundStyle(.secondary).lineLimit(1)
-                ProgressView(value: Double(player.positionMs), total: Double(max(1, player.durationMs))).frame(width: 560)
+                ProgressView(value: Double(player.positionMs), total: Double(max(1, player.durationMs))).tint(GT.accent).frame(width: 560)
                 HStack(spacing: 30) {
                     Button { music.toggleShuffle() } label: { Image(systemName: "shuffle").foregroundStyle(music.queue.shuffle ? GT.accent : .primary) }
                     Button { music.previous() } label: { Image(systemName: "backward.fill") }
@@ -114,14 +111,14 @@ struct TVNowPlayingView: View {
                 .onChange(of: song?.videoId) { _, _ in Task { await music.loadLyrics() } }
             } else {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Als Nächstes").font(.title3.weight(.semibold))
+                Text("Als Nächstes").tvSection()
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(music.queue.upcoming.prefix(30).enumerated()), id: \.offset) { i, s in
                             Button { music.jumpToQueue(i) } label: {
                                 VStack(alignment: .leading) { Text(s.title).lineLimit(1); Text(s.artists ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                            }.buttonStyle(.card)
+                            }.buttonStyle(TVRowStyle())
                         }
                     }.padding(10)
                 }

@@ -9,18 +9,15 @@ struct TVVideoCard: View {
     var body: some View {
         Button { app.play(item) } label: {
             VStack(alignment: .leading, spacing: 10) {
-                AsyncImage(url: URL(string: item.thumbnailUrl)) { phase in
-                    if case .success(let image) = phase { image.resizable().aspectRatio(contentMode: .fill) } else { GT.surface }
-                }
-                .aspectRatio(16 / 9, contentMode: .fit).clipped()
-                .overlay(alignment: .bottomTrailing) { badge.padding(8) }
+                TVThumb(url: item.thumbnailUrl)
+                    .overlay(alignment: .bottomTrailing) { badge.padding(10) }
                 Text(item.title).font(.callout.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
                 Text([item.channelName, item.viewCountText, item.publishedText].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(.bottom, 8)
         }
-        .buttonStyle(.card)
+        .buttonStyle(TVCardStyle())
         .frame(width: 420)
         .contextMenu {
             Button("Später ansehen", systemImage: "clock") { Task { await AppEnvironment.shared.library.addToWatchLater(item) } }
@@ -32,10 +29,10 @@ struct TVVideoCard: View {
 
     @ViewBuilder private var badge: some View {
         if item.isLive {
-            Text("LIVE").font(.caption2.bold()).padding(6).background(GT.live, in: RoundedRectangle(cornerRadius: 4)).foregroundStyle(.white)
+            Text("LIVE").font(.caption2.bold()).padding(.horizontal, 10).padding(.vertical, 5).background(GT.live, in: Capsule()).foregroundStyle(.white)
         } else if let d = item.durationSeconds {
-            Text(Self.format(d)).font(.caption2.weight(.semibold)).monospacedDigit().padding(6)
-                .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 4)).foregroundStyle(.white)
+            Text(Self.format(d)).font(.caption2.weight(.semibold)).monospacedDigit().padding(.horizontal, 10).padding(.vertical, 5)
+                .background(.ultraThinMaterial, in: Capsule()).foregroundStyle(.white)
         }
     }
 
@@ -51,7 +48,7 @@ struct TVShelfRow: View {
     let items: [VideoItem]
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(title).font(.title3.weight(.semibold)).padding(.leading, 80)
+            Text(title).tvSection().padding(.leading, 80)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 40) {
                     ForEach(items, id: \.videoId) { TVVideoCard(item: $0) }
@@ -83,10 +80,7 @@ struct TVSongRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 24) {
-                AsyncImage(url: URL(string: song.thumbnailUrl ?? "")) { phase in
-                    if case .success(let image) = phase { image.resizable().aspectRatio(contentMode: .fill) } else { GT.surface }
-                }
-                .frame(width: 96, height: 96).clipShape(RoundedRectangle(cornerRadius: 10))
+                TVThumb(url: song.thumbnailUrl, aspect: 1).frame(width: 96, height: 96)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(song.title).font(.headline).lineLimit(1)
                     if let a = song.artists { Text(a).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
@@ -96,7 +90,7 @@ struct TVSongRow: View {
             }
             .padding(12)
         }
-        .buttonStyle(.card)
+        .buttonStyle(TVRowStyle())
         .contextMenu {
             Button(music.isFavorite(song) ? "Aus Favoriten entfernen" : "Zu Favoriten", systemImage: music.isFavorite(song) ? "heart.slash" : "heart") { music.toggleFavorite(song) }
             Button("Als Nächstes spielen", systemImage: "text.insert") { music.playNext(song) }
@@ -129,21 +123,18 @@ struct TVMusicSectionsView: View {
         ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
             let songs = section.items.compactMap { item -> MusicSong? in if case .song(let s) = item { return s }; return nil }
             let collections = section.items.compactMap { item -> MusicCollection? in if case .collection(let c) = item { return c }; return nil }
-            if !section.title.isEmpty { Text(section.title).font(.title3.weight(.semibold)) }
+            if !section.title.isEmpty { Text(section.title).tvSection() }
             if !collections.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 36) {
                         ForEach(collections, id: \.browseId) { c in
                             NavigationLink(value: c) {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    AsyncImage(url: URL(string: c.thumbnailUrl ?? "")) { phase in
-                                        if case .success(let image) = phase { image.resizable().aspectRatio(contentMode: .fill) } else { GT.surface }
-                                    }
-                                    .frame(width: 260, height: 260).clipped()
+                                    TVThumb(url: c.thumbnailUrl, aspect: 1).frame(width: 260, height: 260)
                                     Text(c.title).font(.callout.weight(.semibold)).lineLimit(1).frame(width: 260, alignment: .leading)
                                 }
                             }
-                            .buttonStyle(.card)
+                            .buttonStyle(TVCardStyle())
                         }
                     }
                     .padding(.vertical, 30)

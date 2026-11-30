@@ -23,6 +23,9 @@ struct TVRootView: View {
         }
         .environmentObject(app)
         .environmentObject(music)
+        .background(TVBackdrop())
+        .tint(GT.accent)
+        .preferredColorScheme(.dark)
         .fullScreenCover(isPresented: $app.showPlayer) {
             TVPlayerView(player: app.player).environmentObject(app).environmentObject(music)
         }
@@ -57,7 +60,7 @@ struct TVMiniPlayer: View {
                 }
                 .padding(.horizontal, 24).padding(.vertical, 10)
             }
-            .buttonStyle(.card).padding(.horizontal, 80).padding(.bottom, 12)
+            .buttonStyle(TVRowStyle()).padding(.horizontal, 80).padding(.bottom, 12)
         }
     }
 }
