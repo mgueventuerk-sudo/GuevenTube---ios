@@ -13,21 +13,34 @@ struct TVRootView: View {
         _music = StateObject(wrappedValue: MusicModel(app: a))
     }
 
+    /// Startreiter; `-tab N` als Startargument dient der CI für Bildschirmfotos.
+    @State private var tab = UserDefaults.standard.integer(forKey: "tab")
+
     var body: some View {
-        TabView {
-            TVHomeView().tabItem { Label("Start", systemImage: "house") }
-            TVSearchView().tabItem { Label("Suche", systemImage: "magnifyingglass") }
-            TVMusicView().tabItem { Label("Musik", systemImage: "music.note") }
-            TVLibraryView().tabItem { Label("Mediathek", systemImage: "books.vertical") }
-            TVAccountView().tabItem { Label("Konto", systemImage: "person.crop.circle") }
+        TabView(selection: $tab) {
+            TVHomeView().tabItem { Label("Start", systemImage: "house") }.tag(0)
+            TVSearchView().tabItem { Label("Suche", systemImage: "magnifyingglass") }.tag(1)
+            TVMusicView().tabItem { Label("Musik", systemImage: "music.note") }.tag(2)
+            TVLibraryView().tabItem { Label("Mediathek", systemImage: "books.vertical") }.tag(3)
+            TVAccountView().tabItem { Label("Konto", systemImage: "person.crop.circle") }.tag(4)
         }
+        .environment(\.tvSelectTab, { tab = $0 })
         .environmentObject(app)
         .environmentObject(music)
+        .background(TVBackdrop())
+        .tint(GT.accent)
+        .preferredColorScheme(.dark)
         .fullScreenCover(isPresented: $app.showPlayer) {
             TVPlayerView(player: app.player).environmentObject(app).environmentObject(music)
         }
         .fullScreenCover(item: Binding(get: { app.showPlayer ? nil : app.channelRoute }, set: { app.channelRoute = $0 })) { c in
             TVChannelView(channel: c).environmentObject(app).environmentObject(music)
+        }
+        // Player zu (Zurück, Menü-Taste, Schließen): Video aus, nur Musik darf weiterlaufen.
+        .onChange(of: app.showPlayer) { old, new in
+            guard old, !new else { return }
+            let isMusic = music.queue.current != nil && music.queue.current?.videoId == app.current?.videoId
+            if !isMusic { app.closePlayer() }
         }
         .overlay { TVKidsLock().environmentObject(kids) }
         .task { kids.start(player: app.player); await kids.refreshPin() }
@@ -47,11 +60,11 @@ struct TVMiniPlayer: View {
                     Text(music.queue.current?.title ?? v.title).font(.callout.weight(.semibold)).lineLimit(1)
                     Text(music.queue.current?.artists ?? v.channelName ?? "").font(.callout).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
-                    Text("Player öffnen").font(.caption).foregroundStyle(.secondary)
+                    Text("Player öffnen").font(.subheadline).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 24).padding(.vertical, 10)
             }
-            .buttonStyle(.card).padding(.horizontal, 80).padding(.bottom, 12)
+            .buttonStyle(TVRowStyle()).padding(.horizontal, 80).padding(.bottom, 12)
         }
     }
 }

@@ -21,20 +21,20 @@ struct TVSearchView: View {
                 VStack(alignment: .leading, spacing: 28) {
                     if let error { Text(error).font(.callout).foregroundStyle(.secondary) }
                     if !searched, query.isEmpty, !recent.isEmpty {
-                        Text("Zuletzt gesucht").font(.title3.weight(.semibold))
+                        Text("Zuletzt gesucht").tvSection()
                         ForEach(recent, id: \.self) { r in
                             Button { query = r; Task { await run(r) } } label: { Label(r, systemImage: "clock.arrow.circlepath").frame(maxWidth: .infinity, alignment: .leading).padding(10) }
-                                .buttonStyle(.card)
+                                .buttonStyle(TVRowStyle())
                         }
                     }
                     if !songs.isEmpty {
-                        Text("Musik").font(.title3.weight(.semibold))
+                        Text("Musik").tvSection()
                         ForEach(Array(songs.prefix(8).enumerated()), id: \.offset) { i, s in
                             TVSongRow(song: s) { music.play(Array(songs.prefix(8)), index: i) }
                         }
                     }
                     if !videos.isEmpty {
-                        Text("Videos").font(.title3.weight(.semibold))
+                        Text("Videos").tvSection()
                         LazyVGrid(columns: columns, alignment: .leading, spacing: 40) {
                             ForEach(videos, id: \.videoId) { TVVideoCard(item: $0) }
                         }

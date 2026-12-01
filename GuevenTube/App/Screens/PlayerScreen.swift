@@ -4,15 +4,28 @@ import GuevenCore
 
 struct SystemPlayer: UIViewControllerRepresentable {
     let player: AVPlayer
+    /// Tippt der Nutzer im PiP-Fenster auf „Zurück“, muss der Player-Bildschirm wieder erscheinen.
+    var onRestore: () -> Void = {}
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
+        var onRestore: () -> Void = {}
+        func playerViewController(_ vc: AVPlayerViewController,
+                                  restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void) {
+            onRestore(); done(true)
+        }
+    }
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
+        context.coordinator.onRestore = onRestore
+        vc.delegate = context.coordinator
         vc.player = player
+        vc.updatesNowPlayingInfoCenter = false  // Sperrbildschirm-Infos schreibt PlayerManager selbst
         vc.allowsPictureInPicturePlayback = true
         vc.canStartPictureInPictureAutomaticallyFromInline = true
         vc.videoGravity = .resizeAspect
         return vc
     }
-    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {}
+    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) { context.coordinator.onRestore = onRestore }
 }
 
 /// Bildschirm-Ausrichtung gezielt anfordern (funktioniert auch bei gesperrter Drehung per Knopf).
@@ -241,7 +254,7 @@ struct PlayerScreen: View {
                         diagnostics: errorText, pathLabel: useEmbedded ? "Eingebettet" : nil,
                         surface: {
                             if useEmbedded { EmbeddedYouTubeView(videoId: v.videoId) }
-                            else if app.lastAudioOnly { AudioOnlySurface(url: v.thumbnailUrl, player: player) } else { SystemPlayer(player: player.player) }
+                            else if app.lastAudioOnly { AudioOnlySurface(url: v.thumbnailUrl, player: player) } else { SystemPlayer(player: player.player, onRestore: { app.showPlayer = true }) }
                         },
                         playlistMenu: {
                             AddToPlaylistMenu(video: v) { ChipLabel(title: "Playlist", systemImage: "text.badge.plus") }

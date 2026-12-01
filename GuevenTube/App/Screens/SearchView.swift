@@ -63,7 +63,11 @@ struct SearchView: View {
             .downloadNotice(downloads)
             .navigationTitle("Suche")
             .modeToolbar(picker: false)
-            .task { recent = await library.recentSearches() }
+            .task {
+                recent = await library.recentSearches()
+                // Startargument `-screenshotQuery …` (nur CI-Bildschirmfotos): Suche automatisch ausführen.
+                if query.isEmpty, let q = UserDefaults.standard.string(forKey: "screenshotQuery"), !q.isEmpty { query = q; await run(q) }
+            }
             .navigationDestination(for: MusicCollection.self) { MusicDetailView(collection: $0) }
             .searchable(text: $query, prompt: "Videos & Musik suchen")
             .searchScopes($scope) { ForEach(Scope.allCases) { Text($0.rawValue).tag($0) } }
@@ -154,7 +158,7 @@ struct SearchView: View {
         case .row(let title, let items, _):
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline).padding(.horizontal, GT.Metric.page).padding(.top, 8)
-                ForEach(items, id: \.videoId) { VideoRow(item: $0, style: .compact) }
+                ForEach(items, id: \.videoId) { VideoRow(item: $0, style: .compact).padding(.horizontal, GT.Metric.page) }
             }
             .listRowInsets(EdgeInsets()).listRowBackground(GT.background)
         }

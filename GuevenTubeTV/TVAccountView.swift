@@ -10,55 +10,70 @@ struct TVAccountView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("Konto") {
-                    ForEach(account.accounts, id: \.accountId) { a in
-                        HStack {
-                            VStack(alignment: .leading) { Text(a.displayName); if let e = a.email { Text(e).font(.caption).foregroundStyle(.secondary) } }
-                            Spacer()
-                            if account.activeId == a.accountId { Image(systemName: "checkmark").foregroundStyle(GT.accent) }
-                            else { Button("Aktiv") { Task { await account.select(a.accountId) } } }
-                            Button("Entfernen", role: .destructive) { Task { await account.remove(a.accountId) } }
-                        }
-                    }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    Text("Konto").tvSection()
+                    ForEach(account.accounts, id: \.accountId) { a in accountRow(a) }
                     signIn
-                }
-                Section("Kindermodus") {
-                    Toggle("Kindermodus (Limit und Schlafenszeit)", isOn: Binding(get: { settings.settings.kidsMode }, set: { v in settings.change { $0.kidsMode = v } }))
+
+                    Text("Kindermodus").tvSection().padding(.top, 20)
+                    Button { let on = !settings.settings.kidsMode; settings.change { $0.kidsMode = on } } label: {
+                        HStack {
+                            Text("Kindermodus (Limit und Schlafenszeit)")
+                            Spacer()
+                            Text(settings.settings.kidsMode ? "An" : "Aus").foregroundStyle(settings.settings.kidsMode ? GT.accent : .secondary)
+                        }.padding(20)
+                    }.buttonStyle(TVRowStyle())
                     Picker("Tageslimit", selection: Binding(get: { settings.settings.kidsDailyLimitMinutes }, set: { v in settings.change { $0.kidsDailyLimitMinutes = v } })) {
                         Text("aus").tag(0)
                         ForEach([30, 60, 90, 120, 180, 240], id: \.self) { Text("\($0) min").tag($0) }
                     }
-                    Text("Die PIN legst du auf dem iPhone fest.").font(.footnote).foregroundStyle(.secondary)
-                }
-                Section("Wiedergabe") {
+                    Text("Die PIN legst du auf dem iPhone fest.").font(.subheadline).foregroundStyle(.secondary)
+
+                    Text("Wiedergabe").tvSection().padding(.top, 20)
                     Picker("Weg", selection: $pinned) {
                         Text("Automatisch").tag("")
                         ForEach(choices, id: \.id) { Text($0.label).tag($0.id) }
                     }
                     Text("Apple TV hat keinen eingebetteten YouTube-Player und erzeugt keinen PO-Token. Es gelten nur Wege ohne Token.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
+                .tvPage().padding(.vertical, 30)
             }
             .task { await settings.load(); await account.refresh(); choices = await AppEnvironment.shared.resolver.clientChoices() }
         }
     }
 
+    private func accountRow(_ a: AccountCredentials) -> some View {
+        HStack(spacing: 24) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(a.displayName).font(.headline)
+                if let e = a.email { Text(e).font(.subheadline).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            if account.activeId == a.accountId { Label("Aktiv", systemImage: "checkmark.circle.fill").foregroundStyle(GT.accent) }
+            else { Button("Aktiv setzen") { Task { await account.select(a.accountId) } }.buttonStyle(TVRowStyle()) }
+            Button("Entfernen", role: .destructive) { Task { await account.remove(a.accountId) } }.buttonStyle(TVRowStyle())
+        }
+        .padding(20)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(TVStyle.glass))
+    }
+
     @ViewBuilder private var signIn: some View {
         switch account.state {
         case .idle, .success:
-            Button("Anmelden (Gerätecode)") { account.startSignIn() }
+            Button { account.startSignIn() } label: { Label("Anmelden (Gerätecode)", systemImage: "person.crop.circle.badge.plus").padding(20).frame(maxWidth: .infinity, alignment: .leading) }.buttonStyle(TVRowStyle())
         case .requestingCode, .completing:
             HStack { ProgressView(); Text("Einen Moment …") }
         case .awaitingUser(let code, let url, _, _):
             VStack(alignment: .leading, spacing: 8) {
                 Text("Öffne \(url) auf Handy oder Rechner und gib den Code ein:")
                 Text(code).font(.system(size: 64, weight: .bold, design: .monospaced))
-                Button("Abbrechen") { account.cancelSignIn() }
+                Button("Abbrechen") { account.cancelSignIn() }.buttonStyle(TVRowStyle())
             }
         case .failed(let m):
             Text(m).foregroundStyle(.red)
-            Button("Erneut versuchen") { account.startSignIn() }
+            Button("Erneut versuchen") { account.startSignIn() }.buttonStyle(TVRowStyle())
         }
     }
 }

@@ -1,0 +1,106 @@
+import SwiftUI
+
+/// Gestaltung „Nacht und Rot“: tiefes Schwarzgrau, Rot nur als Akzent, weiche Rundungen, Fokus mit Ring und Leuchten.
+enum TVStyle {
+    static let ink = Color(red: 0.059, green: 0.059, blue: 0.063)
+    static let glass = Color.white.opacity(0.07)
+    static let spring = Animation.spring(response: 0.32, dampingFraction: 0.74)
+}
+
+/// Hintergrund: Schwarzgrau mit einem sehr zarten roten Schein oben links.
+struct TVBackdrop: View {
+    var body: some View {
+        ZStack {
+            TVStyle.ink
+            RadialGradient(colors: [GT.accent.opacity(0.16), .clear], center: .topLeading, startRadius: 0, endRadius: 1100)
+            LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .center, endPoint: .bottom)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// Wächst beim Fokus leicht, mit Feder. Der Ring sitzt am Bild (`TVThumb`), nicht an der ganzen Karte.
+struct TVCardStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Scale(pressed: configuration.isPressed) { configuration.label }
+    }
+    private struct Scale<Content: View>: View {
+        @Environment(\.isFocused) private var focused
+        let pressed: Bool
+        let content: Content
+        init(pressed: Bool, @ViewBuilder content: () -> Content) { self.pressed = pressed; self.content = content() }
+        var body: some View {
+            content
+                .scaleEffect(pressed ? 1.02 : (focused ? 1.09 : 1))
+                .zIndex(focused ? 1 : 0)
+                .animation(TVStyle.spring, value: focused)
+        }
+    }
+}
+
+/// Zeilen und Text-Kacheln: Glasfläche, beim Fokus roter Ring und Leuchten.
+struct TVRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Chrome(pressed: configuration.isPressed) { configuration.label }
+    }
+    private struct Chrome<Content: View>: View {
+        @Environment(\.isFocused) private var focused
+        let pressed: Bool
+        let content: Content
+        init(pressed: Bool, @ViewBuilder content: () -> Content) { self.pressed = pressed; self.content = content() }
+        var body: some View {
+            content
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(focused ? Color.white.opacity(0.14) : TVStyle.glass))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(GT.accent, lineWidth: focused ? 4 : 0))
+                .shadow(color: focused ? GT.accent.opacity(0.4) : .clear, radius: 24, y: 10)
+                .scaleEffect(pressed ? 1.0 : (focused ? 1.03 : 1))
+                .animation(TVStyle.spring, value: focused)
+        }
+    }
+}
+
+/// Vorschaubild mit weichen Ecken; beim Fokus roter Ring und Leuchten.
+struct TVThumb: View {
+    let url: String?
+    var aspect: CGFloat = 16 / 9
+    @Environment(\.isFocused) private var focused
+
+    var body: some View {
+        AsyncImage(url: URL(string: url ?? "")) { phase in
+            if case .success(let image) = phase { image.resizable().aspectRatio(contentMode: .fill) }
+            else { LinearGradient(colors: [Color.white.opacity(0.10), Color.white.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing) }
+        }
+        .aspectRatio(aspect, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GT.accent, lineWidth: focused ? 4 : 0))
+        .shadow(color: focused ? GT.accent.opacity(0.45) : .black.opacity(0.35), radius: focused ? 30 : 10, y: focused ? 14 : 6)
+        .animation(TVStyle.spring, value: focused)
+    }
+}
+
+extension View {
+    /// Abschnittstitel: kräftig, hell, mit leichtem Abstand.
+    func tvSection() -> some View { font(.system(size: 34, weight: .bold)).tracking(0.3).foregroundStyle(.white.opacity(0.94)) }
+}
+
+/// Runde Symbol-Taste für die Musiksteuerung: beim Fokus heller Grund, roter Ring.
+struct TVIconStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Chrome(pressed: configuration.isPressed) { configuration.label }
+    }
+    private struct Chrome<Content: View>: View {
+        @Environment(\.isFocused) private var focused
+        let pressed: Bool
+        let content: Content
+        init(pressed: Bool, @ViewBuilder content: () -> Content) { self.pressed = pressed; self.content = content() }
+        var body: some View {
+            content
+                .font(.title3)
+                .frame(minWidth: 60, minHeight: 60)
+                .background(Circle().fill(focused ? Color.white.opacity(0.18) : TVStyle.glass))
+                .overlay(Circle().strokeBorder(GT.accent, lineWidth: focused ? 4 : 0))
+                .scaleEffect(pressed ? 1.0 : (focused ? 1.12 : 1))
+                .animation(TVStyle.spring, value: focused)
+        }
+    }
+}

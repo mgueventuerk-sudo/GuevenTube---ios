@@ -40,29 +40,10 @@ struct NoticeBanner: View {
     }
 }
 
-/// Netzstatus: beim Start ohne Netz öffnet die App die Mediathek (Downloads sind offline nutzbar).
-@MainActor
-final class NetworkMonitor: ObservableObject {
-    static let shared = NetworkMonitor()
-    @Published private(set) var isOffline = false
-    /// Erster gemeldeter Zustand (nur einmal gesetzt).
-    @Published private(set) var firstStatusOffline: Bool?
-    private let monitor = NWPathMonitor()
-
-    private init() {
-        monitor.pathUpdateHandler = { [weak self] path in
-            let offline = path.status != .satisfied
-            Task { @MainActor in
-                guard let self else { return }
-                self.isOffline = offline
-                if self.firstStatusOffline == nil { self.firstStatusOffline = offline }
-            }
-        }
-        monitor.start(queue: DispatchQueue(label: "gueventube.network"))
-    }
+final class TabRouter: ObservableObject {
+    /// `-tab N` als Startargument (nur für Bildschirmfotos in der CI); ohne Argument immer Start.
+    @Published var tab = UserDefaults.standard.integer(forKey: "tab")
 }
-
-final class TabRouter: ObservableObject { @Published var tab = 0 }
 
 /// Wischen nach unten schließt eine Mini-Leiste (Video und Musik gleich).
 extension View {

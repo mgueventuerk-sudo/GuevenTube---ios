@@ -18,31 +18,31 @@ struct TVLibraryView: View {
                     if !watchLater.isEmpty { TVShelfRow(title: "Später ansehen", items: watchLater) }
     if !history.isEmpty { TVShelfRow(title: "Verlauf (YouTube)", items: history) }
                     if !subs.isEmpty {
-                        Text("Abos").font(.title3.weight(.semibold)).padding(.leading, 80)
+                        Text("Abos").tvSection().padding(.leading, 80)
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(spacing: 30) {
                                 ForEach(subs, id: \.channelId) { s in
                                     Button { app.channelRoute = ChannelRef(channelId: s.channelId, name: s.name, avatarUrl: s.avatarUrl) } label: {
                                         Text(s.name).font(.callout.weight(.semibold)).lineLimit(1).padding(20).frame(width: 300)
-                                    }.buttonStyle(.card)
+                                    }.buttonStyle(TVRowStyle())
                                 }
                             }.padding(.horizontal, 80).padding(.vertical, 20)
                         }
                     }
                     if !music.favorites.isEmpty {
-                        Text("Lieblingssongs").font(.title3.weight(.semibold)).padding(.leading, 80)
+                        Text("Lieblingssongs").tvSection().padding(.leading, 80)
                         VStack(spacing: 12) {
                             ForEach(Array(music.favorites.enumerated()), id: \.offset) { i, s in
                                 TVSongRow(song: s) { music.play(music.favorites, index: i) }
                             }
                         }.tvPage()
                     }
-                    Text("Musik-Playlists").font(.title3.weight(.semibold)).padding(.leading, 80)
+                    Text("Musik-Playlists").tvSection().padding(.leading, 80)
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(music.playlists, id: \.id) { p in
                             NavigationLink(value: p.id) {
                                 Text("\(p.name) · \(p.itemCount)").font(.callout).frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                            }.buttonStyle(.card)
+                            }.buttonStyle(TVRowStyle())
                         }
                         Button { Task { let n = "Playlist \(music.playlists.count + 1)"; _ = await library.musicPlaylistId(named: n); await music.reloadPlaylists() } } label: {
                             Label("Neue Playlist", systemImage: "plus").padding(10)

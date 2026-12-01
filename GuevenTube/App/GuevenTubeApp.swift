@@ -21,6 +21,8 @@ struct GuevenTubeApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     init() {
+        // Vorschaubilder (AsyncImage nutzt URLCache.shared): Standard sind nur 512 KB RAM / 10 MB Platte.
+        URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 256 << 20)
         // Hintergrundwiedergabe: Audio-Sitzung "playback" (Info.plist: UIBackgroundModes=audio).
         Task { await AppEnvironment.shared.downloads.resumePending() }
         // Der PO-Token-Generator braucht ein Fenster: kurz nach dem Start im Hintergrund vorbauen.
