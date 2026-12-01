@@ -15,6 +15,7 @@ struct TVSearchView: View {
     @State private var searched = false
     @State private var error: String?
     @State private var generation = 0
+    @State private var debounce: Task<Void, Never>?
     private let library = AppEnvironment.shared.library
     private let columns = [GridItem(.adaptive(minimum: 420), spacing: 40)]
 
@@ -26,7 +27,7 @@ struct TVSearchView: View {
                     if !searched, query.isEmpty, !recent.isEmpty {
                         Text("Zuletzt gesucht").tvSection()
                         ForEach(recent, id: \.self) { r in
-                            Button { query = r; Task { await run(r) } } label: { Label(r, systemImage: "clock.arrow.circlepath").frame(maxWidth: .infinity, alignment: .leading).padding(10) }
+                            Button { query = r; debounce?.cancel(); Task { await run(r, record: true) } } label: { Label(r, systemImage: "clock.arrow.circlepath").frame(maxWidth: .infinity, alignment: .leading).padding(10) }
                                 .buttonStyle(TVRowStyle())
                         }
                     }
@@ -53,22 +54,29 @@ struct TVSearchView: View {
             .overlay { if loading && videos.isEmpty && songs.isEmpty { ProgressView() } }
             .searchable(text: $query, prompt: "Videos und Musik suchen")
             .searchScopes($scope) { ForEach(Scope.allCases) { Text($0.rawValue).tag($0) } }
-            .onSubmit(of: .search) { Task { await run(query) } }
+            .onSubmit(of: .search) { debounce?.cancel(); Task { await run(query, record: true) } }
             .onChange(of: query) { _, new in
-                if new.isEmpty { generation += 1; videos = []; songs = []; error = nil; searched = false; loading = false }
+                debounce?.cancel()
+                if new.isEmpty { generation += 1; videos = []; songs = []; error = nil; searched = false; loading = false; return }
+                // Die tvOS-Tastatur löst oft kein „Suchen“ aus: nach kurzer Tipp-Pause von selbst suchen.
+                debounce = Task {
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    guard !Task.isCancelled, query == new else { return }
+                    await run(new, record: false)
+                }
             }
             .onChange(of: world) { _, w in scope = w == "music" ? .music : .all }
             .task { recent = await library.recentSearches() }
         }
     }
 
-    private func run(_ text: String) async {
+    private func run(_ text: String, record: Bool) async {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         generation += 1; let gen = generation
         loading = true; error = nil; videos = []; songs = []
         defer { if gen == generation { loading = false } }
-        Task { await library.addSearch(q) }
+        if record { Task { await library.addSearch(q) } }
         Task {
             let items = (try? await music.quickSearch(q)) ?? []
             let found = items.compactMap { item -> MusicSong? in if case .song(let s) = item { return s }; return nil }

@@ -4,19 +4,33 @@ import GuevenCore
 /// Gemeinsamer Schlüssel der gewählten Welt ("video" oder "music"); gleich wie `AppMode.key` auf dem iPhone.
 enum TVWorld { static let key = "appMode" }
 
-/// Auswahl der Welt über der Reiterleiste (wie „Video | Musik“ auf dem iPhone).
-struct TVWorldBar: View {
+/// Fokusziele der oberen Leisten.
+enum TVTopFocus: Hashable { case world(String), tab(Int) }
+
+/// Obere Leisten: Welt (Video | Musik) und darunter die Reiter. Eigene Leiste statt `TabView`, weil man aus der
+/// System-Reiterleiste mit der Fernbedienung nicht nach oben zu einer Zeile darüber kommt.
+struct TVTopBars: View {
     @Binding var world: String
+    @Binding var tab: Int
+    var focus: FocusState<TVTopFocus?>.Binding
+    private let tabs: [(id: Int, title: String, icon: String)] = [
+        (0, "Start", "house"), (1, "Suche", "magnifyingglass"), (3, "Mediathek", "books.vertical"), (4, "Konto", "person.crop.circle")]
+
     var body: some View {
-        HStack(spacing: 24) {
-            chip("Video", tag: "video", icon: "play.rectangle.fill")
-            chip("Musik", tag: "music", icon: "music.note")
+        VStack(spacing: 14) {
+            HStack(spacing: 20) {
+                worldChip("Video", tag: "video", icon: "play.rectangle.fill")
+                worldChip("Musik", tag: "music", icon: "music.note")
+            }.focusSection()
+            HStack(spacing: 20) {
+                ForEach(tabs, id: \.id) { t in tabChip(t.id, t.title, t.icon) }
+            }.focusSection()
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 24).padding(.bottom, 4)
-        .focusSection()
+        .padding(.top, 24).padding(.bottom, 8)
     }
-    private func chip(_ title: String, tag: String, icon: String) -> some View {
+
+    private func worldChip(_ title: String, tag: String, icon: String) -> some View {
         let on = world == tag
         return Button { world = tag } label: {
             Label(title, systemImage: on ? "checkmark" : icon)
@@ -25,6 +39,20 @@ struct TVWorldBar: View {
                 .foregroundStyle(on ? Color.white : Color.white.opacity(0.7))
         }
         .buttonStyle(TVRowStyle())
+        .focused(focus, equals: .world(tag))
+        .accessibilityLabel(title).accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func tabChip(_ id: Int, _ title: String, _ icon: String) -> some View {
+        let on = tab == id
+        return Button { tab = id } label: {
+            Label(title, systemImage: icon)
+                .font(.system(size: 28, weight: .semibold))
+                .padding(.horizontal, 24).padding(.vertical, 6)
+                .foregroundStyle(on ? GT.accent : Color.white.opacity(0.75))
+        }
+        .buttonStyle(TVRowStyle())
+        .focused(focus, equals: .tab(id))
         .accessibilityLabel(title).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
@@ -47,17 +75,37 @@ struct TVRootView: View {
     /// Start zeigt die Startseite der gewählten Welt.
     @AppStorage(TVWorld.key) private var world = "video"
 
+    @FocusState private var topFocus: TVTopFocus?
+    /// Bereits geöffnete Reiter bleiben im Speicher (Suche, Mediathek behalten ihren Zustand wie bei `TabView`).
+    @State private var visited: Set<Int> = [UserDefaults.standard.integer(forKey: "tab")]
+
+    @ViewBuilder private func page(_ id: Int) -> some View {
+        switch id {
+        case 0: if world == "music" { TVMusicView().id("music") } else { TVHomeView().id("video") }
+        case 1: TVSearchView()
+        case 3: TVLibraryView()
+        default: TVAccountView()
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            TVWorldBar(world: $world)
-            TabView(selection: $tab) {
-                Group { if world == "music" { TVMusicView() } else { TVHomeView() } }
-                    .tabItem { Label("Start", systemImage: "house") }.tag(0)
-                TVSearchView().tabItem { Label("Suche", systemImage: "magnifyingglass") }.tag(1)
-                TVLibraryView().tabItem { Label("Mediathek", systemImage: "books.vertical") }.tag(3)
-                TVAccountView().tabItem { Label("Konto", systemImage: "person.crop.circle") }.tag(4)
+            TVTopBars(world: $world, tab: $tab, focus: $topFocus)
+            ZStack {
+                ForEach([0, 1, 3, 4], id: \.self) { id in
+                    if visited.contains(id) || tab == id {
+                        page(id)
+                            .opacity(tab == id ? 1 : 0)
+                            .disabled(tab != id)
+                            .accessibilityHidden(tab != id)
+                    }
+                }
             }
         }
+        .defaultFocus($topFocus, TVTopFocus.tab(tab))
+        // Wie die System-Reiterleiste: Fokus auf einem Reiter zeigt dessen Inhalt.
+        .onChange(of: topFocus) { _, f in if case .tab(let id)? = f { tab = id } }
+        .onChange(of: tab) { _, new in visited.insert(new) }
         .environment(\.tvSelectTab, { tab = $0 })
         .environmentObject(app)
         .environmentObject(music)
