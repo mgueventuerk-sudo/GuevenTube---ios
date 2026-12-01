@@ -91,8 +91,3 @@ struct RootView: View {
                 .overlay { if let b = kids.block { KidsBlockView(reason: b.reason).environmentObject(kids) } } }
     }
 }
-
-struct PlaceholderView: View {
-    let title: String
-    var body: some View { NavigationStack { Text(title).navigationTitle(title) } }
-}

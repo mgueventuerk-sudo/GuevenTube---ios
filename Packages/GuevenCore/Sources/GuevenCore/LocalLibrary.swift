@@ -156,7 +156,6 @@ public actor LocalLibrary {
     }
 
     public func removeProgress(_ videoId: String) { data.progress.removeAll { $0.videoId == videoId }; commit() }
-    public func clearProgress() { data.progress = []; commit() }
 
     /// Neueste Einträge für den Abgleich mit dem gekoppelten Gerät.
     public func recentProgress(limit: Int) -> [WatchProgressEntry] { Array(sortedByRecency(data.progress).prefix(limit)) }

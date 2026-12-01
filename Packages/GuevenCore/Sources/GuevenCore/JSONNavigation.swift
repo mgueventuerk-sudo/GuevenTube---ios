@@ -82,8 +82,6 @@ public extension JSON {
     }
 
     func findFirst(_ key: String) -> JSON? { findFirstObject(self, key, 0) }
-
-    func findFirstString(_ key: String) -> String? { findFirstStringImpl(self, key, 0) }
 }
 
 public extension Optional where Wrapped == JSON {
@@ -153,20 +151,6 @@ private func findFirstObject(_ element: JSON, _ key: String, _ depth: Int) -> JS
         return nil
     case .array(let a):
         for v in a { if let r = findFirstObject(v, key, depth + 1) { return r } }
-        return nil
-    default: return nil
-    }
-}
-
-private func findFirstStringImpl(_ element: JSON, _ key: String, _ depth: Int) -> String? {
-    if depth > maxJSONDepth { return nil }
-    switch element {
-    case .object(let o):
-        if case .string(let s)? = o[key] { return s }
-        for (_, v) in o.entries { if let r = findFirstStringImpl(v, key, depth + 1) { return r } }
-        return nil
-    case .array(let a):
-        for v in a { if let r = findFirstStringImpl(v, key, depth + 1) { return r } }
         return nil
     default: return nil
     }

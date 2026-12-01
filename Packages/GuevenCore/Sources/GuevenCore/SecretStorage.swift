@@ -159,13 +159,6 @@ public actor KeychainAccountStore: AccountCredentialStore {
     }
     @discardableResult
     public func markNeedsReauth(accountId: String) -> Bool { modify(accountId) { $0.needsReauth = true } }
-    @discardableResult
-    public func updateProfile(accountId: String, displayName: String, email: String?, avatarUrl: String?, channelId: String?) -> Bool {
-        modify(accountId) { $0.displayName = displayName; $0.email = email; $0.avatarUrl = avatarUrl; $0.channelId = channelId }
-    }
-    @discardableResult
-    public func updateSapisid(accountId: String, sapisid: String?) -> Bool { modify(accountId) { $0.sapisid = sapisid } }
-
     /// `nil` = Gast. `false`, wenn die ID unbekannt ist.
     @discardableResult
     public func setActive(_ accountId: String?) -> Bool {

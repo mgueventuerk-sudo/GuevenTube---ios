@@ -56,13 +56,6 @@ public struct MusicSong: Equatable, Hashable, Codable, Sendable {
         let joined = [artists, album].compactMap { $0 }.joined(separator: " · ")
         return joined.isEmpty ? nil : joined
     }
-
-    /// Für den vorhandenen Player und die Warteschlange.
-    public func toVideoItem() -> VideoItem {
-        VideoItem(videoId: videoId, title: title, channelName: artists, channelId: nil,
-                  thumbnailUrl: thumbnailUrl ?? "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg",
-                  durationSeconds: durationSeconds, viewCountText: nil, publishedText: nil, isLive: false)
-    }
 }
 
 /// Album, Playlist oder Interpret – öffnet eine eigene Seite.
@@ -120,4 +113,3 @@ public struct MusicQueue: Equatable, Sendable {
     }
 }
 
-public enum MusicRating: String, Codable, Sendable { case like, dislike, none }
