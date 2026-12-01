@@ -115,7 +115,9 @@ final class AppModel: ObservableObject {
                     + "\nPO-Token: " + potStatus
                 try Task.checkCancellation()
                 captions = resolved.playerData.captions
-                let plan = try PlaybackSourcePlanner.plan(resolved, maxHeight: settings.maxResolution?.height, audioOnly: audioOnly)
+                // Datensparmodus des Geräts: höchstens 480p, außer die Einstellung ist noch strenger.
+                let cap = NetworkMonitor.shared.isConstrained ? min(settings.maxResolution?.height ?? 480, 480) : settings.maxResolution?.height
+                let plan = try PlaybackSourcePlanner.plan(resolved, maxHeight: cap, audioOnly: audioOnly)
                 Task { await self.loadSponsorSegments(item.videoId) }
                 // `await` darf nicht in einem `??`-Autoclosure stehen: darum ausgeschrieben.
                 let resume: Int64

@@ -34,6 +34,7 @@ final class PlayerManager: ObservableObject {
     private var interruptionObserver: AnyCancellable?
     private var loadTask: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
+    private var npSync: (at: Date, pos: Double, rate: Double) = (.distantPast, 0, 0)
     private var info: NowPlaying?
     private var remoteTargets: [(MPRemoteCommand, Any)] = []
 
@@ -138,11 +139,16 @@ final class PlayerManager: ObservableObject {
         // Ein Weg, der nie fertig wird, darf nicht ewig den Ladekreis zeigen.
         let limitSeconds: UInt64 = alternatives.isEmpty ? 45 : 12
         watchdog = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: limitSeconds * 1_000_000_000)
-            guard !Task.isCancelled, let self, self.startGeneration == generation, self.state == .loading else { return }
-            self.recover(startAtMs: startAtMs, info: info,
-                         error: NSError(domain: "GuevenTube", code: 1, userInfo: [NSLocalizedDescriptionKey: "Zeitüberschreitung: Das Video startet nicht."]),
-                         generation: generation)
+            for attempt in 0..<2 {
+                try? await Task.sleep(nanoseconds: limitSeconds * 1_000_000_000)
+                guard !Task.isCancelled, let self, self.startGeneration == generation, self.state == .loading else { return }
+                // Es kommen schon Daten (langsames Netz): einmal verlängern, statt auf eine schlechtere Stufe zu wechseln.
+                if attempt == 0, self.player.currentItem?.loadedTimeRanges.isEmpty == false { continue }
+                self.recover(startAtMs: startAtMs, info: info,
+                             error: NSError(domain: "GuevenTube", code: 1, userInfo: [NSLocalizedDescriptionKey: "Zeitüberschreitung: Das Video startet nicht."]),
+                             generation: generation)
+                return
+            }
         }
     }
 
@@ -385,10 +391,17 @@ final class PlayerManager: ObservableObject {
         guard t.isNumeric, t.seconds.isFinite else { return }
         positionMs = Int64(t.seconds * 1000)
         if state == .playing { onPosition?(positionMs) }
-        if var np = MPNowPlayingInfoCenter.default().nowPlayingInfo, state == .playing || state == .paused {
-            np[MPNowPlayingInfoPropertyElapsedPlaybackTime] = t.seconds
-            np[MPNowPlayingInfoPropertyPlaybackRate] = state == .playing ? Double(player.rate) : 0.0
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = np
+        // Das System rechnet die Position selbst weiter: nur bei Sprung, Tempo-/Zustandswechsel oder alle 10 s neu schreiben.
+        if state == .playing || state == .paused {
+            let rate = state == .playing ? Double(player.rate) : 0.0
+            let expected = npSync.pos + Date().timeIntervalSince(npSync.at) * npSync.rate
+            if rate != npSync.rate || abs(t.seconds - expected) > 1.5 || Date().timeIntervalSince(npSync.at) > 10,
+               var np = MPNowPlayingInfoCenter.default().nowPlayingInfo {
+                np[MPNowPlayingInfoPropertyElapsedPlaybackTime] = t.seconds
+                np[MPNowPlayingInfoPropertyPlaybackRate] = rate
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = np
+                npSync = (Date(), t.seconds, rate)
+            }
         }
     }
 
@@ -405,6 +418,7 @@ final class PlayerManager: ObservableObject {
         ]
         if plan?.isLive == true { np[MPNowPlayingInfoPropertyIsLiveStream] = true }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = np
+        npSync = (.distantPast, 0, -1)  // nächster Tick schreibt Position und Tempo neu
         guard let url = info.artworkUrl else { return }
         let gen = startGeneration
         artworkTask?.cancel()
