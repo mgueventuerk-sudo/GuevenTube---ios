@@ -93,6 +93,7 @@ targets:
           - Services/SolverFactory.swift
           - Services/UserDefaultsStores.swift
           - Services/FeedDiskCache.swift
+          - Services/NetworkMonitor.swift
     dependencies: [{package: GuevenCore}]
     info:
       path: GuevenTubeTV/Info.plist
