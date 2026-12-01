@@ -68,11 +68,7 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
     var body: some View {
         Group {
             if isLandscape {
-                // Video darf randlos laufen; die Bedienelemente bleiben dagegen innerhalb der Safe Area.
-                ZStack {
-                    videoBase.ignoresSafeArea()
-                    controlLayer
-                }
+                videoArea.ignoresSafeArea()
             } else {
                 VStack(spacing: 0) {
                     videoArea
@@ -85,7 +81,7 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
         .background(isLandscape ? Color.black : GT.background)
     }
 
-    private var videoBase: some View {
+    private var videoArea: some View {
         ZStack {
             Color.black
             surface
@@ -94,34 +90,25 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
                 ScrollView { Text(errorText).font(.system(.caption2, design: .monospaced)).foregroundStyle(.white).padding(8).textSelection(.enabled) }
             }
         }
-    }
-
-    private var videoArea: some View {
-        ZStack { videoBase; controlLayer }
-    }
-
-    /// Links oben „Schließen“, rechts oben „Ausrichtung“; unten links Weg, unten rechts „Überspringen“.
-    /// Diese Ebene ignoriert die Safe Area nie – nur `videoBase` darf randlos sein.
-    private var controlLayer: some View {
-        VStack {
-            HStack {
-                overlayButton("chevron.down", label: "Player minimieren", action: actions.minimize)
-                Spacer()
-                overlayButton(isLandscape ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                              label: isLandscape ? "Hochformat" : "Querformat") {
-                    OrientationControl.request(isLandscape ? .portrait : .landscape)
-                }
+        // Links oben immer „Schließen“, rechts oben „Ausrichtung“; unten rechts „Überspringen“.
+        .overlay(alignment: .topLeading) {
+            overlayButton("chevron.down", label: "Player minimieren", action: actions.minimize)
+        }
+        .overlay(alignment: .topTrailing) {
+            overlayButton(isLandscape ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                          label: isLandscape ? "Hochformat" : "Querformat") {
+                OrientationControl.request(isLandscape ? .portrait : .landscape)
             }
-            Spacer()
-            HStack(alignment: .bottom) {
-                if let pathLabel {
-                    Text(pathLabel).font(.caption2.weight(.semibold)).foregroundStyle(.white)
-                        .padding(.horizontal, 8).padding(.vertical, 4).background(.black.opacity(0.55), in: Capsule()).padding(8)
-                }
-                Spacer()
-                if let skipLabel {
-                    Button(skipLabel, action: actions.skip).buttonStyle(.borderedProminent).padding(.trailing, 12).padding(.bottom, 44)
-                }
+        }
+        .overlay(alignment: .bottomLeading) {
+            if let pathLabel {
+                Text(pathLabel).font(.caption2.weight(.semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 4).background(.black.opacity(0.55), in: Capsule()).padding(8)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if let skipLabel {
+                Button(skipLabel, action: actions.skip).buttonStyle(.borderedProminent).padding(.trailing, 12).padding(.bottom, 56)
             }
         }
     }
