@@ -33,6 +33,7 @@ final class PlayerManager: ObservableObject {
     private var statusObserver: AnyCancellable?
     private var interruptionObserver: AnyCancellable?
     private var loadTask: Task<Void, Never>?
+    private var artworkTask: Task<Void, Never>?
     private var info: NowPlaying?
     private var remoteTargets: [(MPRemoteCommand, Any)] = []
 
@@ -273,7 +274,8 @@ final class PlayerManager: ObservableObject {
 
     func seek(toMs ms: Int64) {
         let t = CMTime(value: ms, timescale: 1000)
-        player.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
+        // Nie vor dem Ziel landen (SponsorBlock-Sprung darf nicht im Segment enden), aber bis 1 s danach: schneller.
+        player.seek(to: t, toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600))
         positionMs = ms
     }
 
@@ -369,6 +371,13 @@ final class PlayerManager: ObservableObject {
         }.store(in: &itemObservers)
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.state = .ended }.store(in: &itemObservers)
+        // Abbruch mitten im Strom (Netz weg, Adresse abgelaufen): `item.status` bleibt dann `.readyToPlay`.
+        NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime, object: item)
+            .receive(on: DispatchQueue.main).sink { [weak self] n in
+                guard let self else { return }
+                self.recover(startAtMs: self.positionMs, info: self.info,
+                             error: n.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error, generation: generation)
+            }.store(in: &itemObservers)
         player.replaceCurrentItem(with: item)
     }
 
@@ -397,14 +406,15 @@ final class PlayerManager: ObservableObject {
         if plan?.isLive == true { np[MPNowPlayingInfoPropertyIsLiveStream] = true }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = np
         guard let url = info.artworkUrl else { return }
-        Task.detached {
-            guard let (data, _) = try? await URLSession.shared.data(from: url), let image = UIImage(data: data) else { return }
+        let gen = startGeneration
+        artworkTask?.cancel()
+        artworkTask = Task { [weak self] in
+            guard let (data, _) = try? await URLSession.shared.data(from: url), !Task.isCancelled,
+                  let image = UIImage(data: data), let self, self.startGeneration == gen else { return }
             let art = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-            await MainActor.run {
-                var cur = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-                cur[MPMediaItemPropertyArtwork] = art
-                MPNowPlayingInfoCenter.default().nowPlayingInfo = cur
-            }
+            var cur = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+            cur[MPMediaItemPropertyArtwork] = art
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = cur
         }
     }
 

@@ -11,6 +11,7 @@ struct TVAVPlayer: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
         vc.player = player.player
+        vc.updatesNowPlayingInfoCenter = false  // Infos schreibt PlayerManager selbst
         vc.showsPlaybackControls = true
         apply(to: vc)
         return vc
