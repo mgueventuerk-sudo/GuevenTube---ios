@@ -4,6 +4,31 @@ import GuevenCore
 /// Gemeinsamer Schlüssel der gewählten Welt ("video" oder "music"); gleich wie `AppMode.key` auf dem iPhone.
 enum TVWorld { static let key = "appMode" }
 
+/// Auswahl der Welt über der Reiterleiste (wie „Video | Musik“ auf dem iPhone).
+struct TVWorldBar: View {
+    @Binding var world: String
+    var body: some View {
+        HStack(spacing: 24) {
+            chip("Video", tag: "video", icon: "play.rectangle.fill")
+            chip("Musik", tag: "music", icon: "music.note")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 24).padding(.bottom, 4)
+        .focusSection()
+    }
+    private func chip(_ title: String, tag: String, icon: String) -> some View {
+        let on = world == tag
+        return Button { world = tag } label: {
+            Label(title, systemImage: on ? "checkmark" : icon)
+                .font(.system(size: 30, weight: .semibold))
+                .padding(.horizontal, 28).padding(.vertical, 6)
+                .foregroundStyle(on ? Color.white : Color.white.opacity(0.7))
+        }
+        .buttonStyle(TVRowStyle())
+        .accessibilityLabel(title).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
 struct TVRootView: View {
     @StateObject private var app: AppModel
     @StateObject private var music: MusicModel
@@ -16,32 +41,22 @@ struct TVRootView: View {
         _music = StateObject(wrappedValue: MusicModel(app: a))
     }
 
-    /// Startreiter; `-tab N` als Startargument dient der CI für Bildschirmfotos (zusammen mit `-appMode music` für Tab 2).
-    @State private var tab: Int = {
-        let t = UserDefaults.standard.integer(forKey: "tab")
-        let music = UserDefaults.standard.string(forKey: TVWorld.key) == "music"
-        return t == 0 && music ? 2 : t
-    }()
-    /// Zwei getrennte Welten: Video (Start) und Musik. Suche, Mediathek und Konto gehören beiden.
+    /// Startreiter; `-tab N` und `-appMode music` sind Startargumente der CI für Bildschirmfotos.
+    @State private var tab = UserDefaults.standard.integer(forKey: "tab")
+    /// Zwei Welten, ganz oben wählbar: Video oder Musik. Start, Suche, Mediathek und Konto bleiben gleich;
+    /// Start zeigt die Startseite der gewählten Welt.
     @AppStorage(TVWorld.key) private var world = "video"
 
     var body: some View {
-        TabView(selection: $tab) {
-            if world == "music" {
-                TVMusicView().tabItem { Label("Musik", systemImage: "music.note") }.tag(2)
-            } else {
-                TVHomeView().tabItem { Label("Start", systemImage: "house") }.tag(0)
+        VStack(spacing: 0) {
+            TVWorldBar(world: $world)
+            TabView(selection: $tab) {
+                Group { if world == "music" { TVMusicView() } else { TVHomeView() } }
+                    .tabItem { Label("Start", systemImage: "house") }.tag(0)
+                TVSearchView().tabItem { Label("Suche", systemImage: "magnifyingglass") }.tag(1)
+                TVLibraryView().tabItem { Label("Mediathek", systemImage: "books.vertical") }.tag(3)
+                TVAccountView().tabItem { Label("Konto", systemImage: "person.crop.circle") }.tag(4)
             }
-            TVSearchView().tabItem { Label("Suche", systemImage: "magnifyingglass") }.tag(1)
-            TVLibraryView().tabItem { Label("Mediathek", systemImage: "books.vertical") }.tag(3)
-            TVAccountView().tabItem { Label("Konto", systemImage: "person.crop.circle") }.tag(4)
-            // Kein eigener Bildschirm: Auswählen wechselt die Welt und springt zu deren Startseite.
-            Color.clear.tabItem { Label(world == "music" ? "Zu Video" : "Zu Musik", systemImage: world == "music" ? "play.rectangle" : "music.note.house") }.tag(5)
-        }
-        .onChange(of: tab) { _, new in
-            guard new == 5 else { return }
-            world = world == "music" ? "video" : "music"
-            tab = world == "music" ? 2 : 0
         }
         .environment(\.tvSelectTab, { tab = $0 })
         .environmentObject(app)

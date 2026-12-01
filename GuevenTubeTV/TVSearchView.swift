@@ -6,6 +6,7 @@ struct TVSearchView: View {
     @EnvironmentObject var music: MusicModel
     enum Scope: String, CaseIterable, Identifiable { case all = "Alle", videos = "Videos", music = "Musik"; var id: String { rawValue } }
     @State private var scope: Scope = UserDefaults.standard.string(forKey: TVWorld.key) == "music" ? .music : .all
+    @AppStorage(TVWorld.key) private var world = "video"
     @State private var query = ""
     @State private var videos: [VideoItem] = []
     @State private var songs: [MusicSong] = []
@@ -56,6 +57,7 @@ struct TVSearchView: View {
             .onChange(of: query) { _, new in
                 if new.isEmpty { generation += 1; videos = []; songs = []; error = nil; searched = false; loading = false }
             }
+            .onChange(of: world) { _, w in scope = w == "music" ? .music : .all }
             .task { recent = await library.recentSearches() }
         }
     }
