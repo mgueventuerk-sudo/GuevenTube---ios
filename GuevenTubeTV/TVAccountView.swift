@@ -65,11 +65,15 @@ struct TVAccountView: View {
             Button { account.startSignIn() } label: { Label("Anmelden (Gerätecode)", systemImage: "person.crop.circle.badge.plus").padding(20).frame(maxWidth: .infinity, alignment: .leading) }.buttonStyle(TVRowStyle())
         case .requestingCode, .completing:
             HStack { ProgressView(); Text("Einen Moment …") }
-        case .awaitingUser(let code, let url, _, _):
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Öffne \(url) auf Handy oder Rechner und gib den Code ein:")
-                Text(code).font(.system(size: 64, weight: .bold, design: .monospaced))
-                Button("Abbrechen") { account.cancelSignIn() }.buttonStyle(TVRowStyle())
+        case .awaitingUser(let code, let url, let qr, _):
+            HStack(alignment: .center, spacing: 60) {
+                TVQRCode(text: qr)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("QR-Code mit dem Handy scannen und bestätigen.").font(.title3.weight(.semibold))
+                    Text("Oder \(url) öffnen und diesen Code eingeben:").foregroundStyle(.secondary)
+                    Text(code).font(.system(size: 64, weight: .bold, design: .monospaced))
+                    Button("Abbrechen") { account.cancelSignIn() }.buttonStyle(TVRowStyle())
+                }
             }
         case .failed(let m):
             Text(m).foregroundStyle(.red)

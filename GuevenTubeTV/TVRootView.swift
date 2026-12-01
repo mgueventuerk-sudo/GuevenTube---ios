@@ -1,6 +1,9 @@
 import SwiftUI
 import GuevenCore
 
+/// Gemeinsamer Schlüssel der gewählten Welt ("video" oder "music"); gleich wie `AppMode.key` auf dem iPhone.
+enum TVWorld { static let key = "appMode" }
+
 struct TVRootView: View {
     @StateObject private var app: AppModel
     @StateObject private var music: MusicModel
@@ -13,16 +16,32 @@ struct TVRootView: View {
         _music = StateObject(wrappedValue: MusicModel(app: a))
     }
 
-    /// Startreiter; `-tab N` als Startargument dient der CI für Bildschirmfotos.
-    @State private var tab = UserDefaults.standard.integer(forKey: "tab")
+    /// Startreiter; `-tab N` als Startargument dient der CI für Bildschirmfotos (zusammen mit `-appMode music` für Tab 2).
+    @State private var tab: Int = {
+        let t = UserDefaults.standard.integer(forKey: "tab")
+        let music = UserDefaults.standard.string(forKey: TVWorld.key) == "music"
+        return t == 0 && music ? 2 : t
+    }()
+    /// Zwei getrennte Welten: Video (Start) und Musik. Suche, Mediathek und Konto gehören beiden.
+    @AppStorage(TVWorld.key) private var world = "video"
 
     var body: some View {
         TabView(selection: $tab) {
-            TVHomeView().tabItem { Label("Start", systemImage: "house") }.tag(0)
+            if world == "music" {
+                TVMusicView().tabItem { Label("Musik", systemImage: "music.note") }.tag(2)
+            } else {
+                TVHomeView().tabItem { Label("Start", systemImage: "house") }.tag(0)
+            }
             TVSearchView().tabItem { Label("Suche", systemImage: "magnifyingglass") }.tag(1)
-            TVMusicView().tabItem { Label("Musik", systemImage: "music.note") }.tag(2)
             TVLibraryView().tabItem { Label("Mediathek", systemImage: "books.vertical") }.tag(3)
             TVAccountView().tabItem { Label("Konto", systemImage: "person.crop.circle") }.tag(4)
+            // Kein eigener Bildschirm: Auswählen wechselt die Welt und springt zu deren Startseite.
+            Color.clear.tabItem { Label(world == "music" ? "Zu Video" : "Zu Musik", systemImage: world == "music" ? "play.rectangle" : "music.note.house") }.tag(5)
+        }
+        .onChange(of: tab) { _, new in
+            guard new == 5 else { return }
+            world = world == "music" ? "video" : "music"
+            tab = world == "music" ? 2 : 0
         }
         .environment(\.tvSelectTab, { tab = $0 })
         .environmentObject(app)

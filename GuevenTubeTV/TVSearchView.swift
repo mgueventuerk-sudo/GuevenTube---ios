@@ -4,6 +4,8 @@ import GuevenCore
 struct TVSearchView: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var music: MusicModel
+    enum Scope: String, CaseIterable, Identifiable { case all = "Alle", videos = "Videos", music = "Musik"; var id: String { rawValue } }
+    @State private var scope: Scope = UserDefaults.standard.string(forKey: TVWorld.key) == "music" ? .music : .all
     @State private var query = ""
     @State private var videos: [VideoItem] = []
     @State private var songs: [MusicSong] = []
@@ -27,19 +29,21 @@ struct TVSearchView: View {
                                 .buttonStyle(TVRowStyle())
                         }
                     }
-                    if !songs.isEmpty {
+                    if scope != .videos, !songs.isEmpty {
+                        let shown = scope == .all ? Array(songs.prefix(8)) : songs
                         Text("Musik").tvSection()
-                        ForEach(Array(songs.prefix(8).enumerated()), id: \.offset) { i, s in
-                            TVSongRow(song: s) { music.play(Array(songs.prefix(8)), index: i) }
+                        ForEach(Array(shown.enumerated()), id: \.offset) { i, s in
+                            TVSongRow(song: s) { music.play(shown, index: i) }
                         }
                     }
-                    if !videos.isEmpty {
+                    if scope != .music, !videos.isEmpty {
                         Text("Videos").tvSection()
                         LazyVGrid(columns: columns, alignment: .leading, spacing: 40) {
                             ForEach(videos, id: \.videoId) { TVVideoCard(item: $0) }
                         }
                     }
-                    if searched, !loading, videos.isEmpty, songs.isEmpty, error == nil {
+                    if searched, !loading, error == nil,
+                       (scope == .videos ? videos.isEmpty : scope == .music ? songs.isEmpty : videos.isEmpty && songs.isEmpty) {
                         Text("Keine Ergebnisse.").foregroundStyle(.secondary)
                     }
                 }
@@ -47,6 +51,7 @@ struct TVSearchView: View {
             }
             .overlay { if loading && videos.isEmpty && songs.isEmpty { ProgressView() } }
             .searchable(text: $query, prompt: "Videos und Musik suchen")
+            .searchScopes($scope) { ForEach(Scope.allCases) { Text($0.rawValue).tag($0) } }
             .onSubmit(of: .search) { Task { await run(query) } }
             .onChange(of: query) { _, new in
                 if new.isEmpty { generation += 1; videos = []; songs = []; error = nil; searched = false; loading = false }

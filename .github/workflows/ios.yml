@@ -88,7 +88,8 @@ jobs:
           xcrun simctl bootstatus "$TV" -b; xcrun simctl install "$TV" build/dd-tv/Build/Products/Debug-appletvsimulator/GuevenTubeTV.app
           for t in 2 0 3 4; do
             xcrun simctl terminate "$TV" de.gueventube.tv 2>/dev/null || true
-            xcrun simctl launch "$TV" de.gueventube.tv -tab $t; sleep 30
+            w=video; [ "$t" = 2 ] && w=music
+            xcrun simctl launch "$TV" de.gueventube.tv -tab $t -appMode $w; sleep 30
             xcrun simctl io "$TV" screenshot "shots/tv-tab$t.png"
           done
           xcrun simctl bootstatus "$PH" -b; xcrun simctl install "$PH" build/dd-ios/Build/Products/Debug-iphonesimulator/GuevenTube.app
