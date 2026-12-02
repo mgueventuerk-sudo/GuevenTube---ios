@@ -124,12 +124,60 @@ final class GuevenTubeUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Suche"].waitForExistence(timeout: 10), "App kommt nach Hintergrund nicht zurück")
     }
 
-    func testAccessibilityAuditStartAndSearch() throws {
-        let app = launch(["-tab", "0"])
+    // MARK: Zugänglichkeits-Audit (Apple `performAccessibilityAudit`: Kontrast, Trefferfläche, Beschriftung, Schriftgröße, Trait, Element-Erkennung)
+
+    func testAuditStartVideo() throws {
+        let app = launch(["-tab", "0", "-appMode", "video"])
         XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 8); try audit(app)
+    }
+
+    func testAuditStartMusic() throws {
+        let app = launch(["-tab", "0"])
+        let music = app.segmentedControls.buttons["Musik"]
+        XCTAssertTrue(music.waitForExistence(timeout: 20)); music.tap()
+        Thread.sleep(forTimeInterval: 8); try audit(app)
+    }
+
+    func testAuditSearchWithResults() throws {
+        let app = launch(["-tab", "1", "-screenshotQuery", "Daft Punk"])
+        XCTAssertTrue(app.cells.firstMatch.waitForExistence(timeout: 60), "Suche ohne Ergebnis")
         try audit(app)
-        app.tabBars.buttons["Suche"].tap()
+    }
+
+    func testAuditLibrary() throws {
+        let app = launch(["-tab", "2"])
+        XCTAssertTrue(app.tabBars.buttons["Mediathek"].waitForExistence(timeout: 20))
         try audit(app)
+    }
+
+    func testAuditAccountSheet() throws {
+        let app = launch(["-tab", "0"])
+        let account = app.buttons["Konto und Einstellungen"]
+        XCTAssertTrue(account.waitForExistence(timeout: 20)); account.tap()
+        XCTAssertTrue(app.buttons["Fertig"].waitForExistence(timeout: 10))
+        try audit(app)
+    }
+
+    func testAuditMusicMiniAndFullPlayer() throws {
+        let app = launch(["-tab", "1", "-appMode", "music", "-screenshotQuery", "Daft Punk One More Time"])
+        let row = app.staticTexts["One More Time"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 60), "Musiksuche ohne Ergebnis")
+        row.tap()
+        let mini = app.buttons["Player öffnen"]
+        XCTAssertTrue(mini.waitForExistence(timeout: 90), "Mini-Player erscheint nicht")
+        try audit(app)
+        mini.tap()
+        XCTAssertTrue(app.buttons["Wiederholen"].waitForExistence(timeout: 20), "Großer Musik-Player öffnet nicht")
+        try audit(app)
+    }
+
+    func testAuditDarkModeAndLargeText() throws {
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        let app = launch(["-tab", "0", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 6); try audit(app)
     }
 
     /// Jeder Befund wird als Anhang protokolliert. Ignoriert: bewusst gekürzte Titel (lineLimit, „…“) und der
