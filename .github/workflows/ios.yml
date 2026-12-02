@@ -196,7 +196,7 @@ jobs:
         run: |
           swift test --package-path Packages/GuevenCore --enable-code-coverage
           J=$(swift test --package-path Packages/GuevenCore --show-codecov-path)
-          python3 - "$J" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          python3 - "$J" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           import json, sys
           d = json.load(open(sys.argv[1]))["data"][0]
           rows = sorted(((f["summary"]["lines"]["percent"], f["summary"]["lines"]["count"], f["filename"].split("/Sources/")[-1]) for f in d["files"] if "/Sources/" in f["filename"]))
@@ -210,7 +210,7 @@ jobs:
         run: |
           UDID=$(xcrun simctl list devices available iPhone | grep -m1 -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
           xcodebuild test -project GuevenTube.xcodeproj -scheme GuevenTube -destination "id=$UDID" -enableCodeCoverage YES -resultBundlePath build/app.xcresult CODE_SIGNING_ALLOWED=NO
-          { echo "## App (GuevenTube.app)"; echo '```'; xcrun xccov view --report --files-for-target GuevenTube.app build/app.xcresult | head -80; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## App (GuevenTube.app)"; echo '```'; xcrun xccov view --report --files-for-target GuevenTube.app build/app.xcresult | head -80; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: GuevenTube-coverage, path: build/app.xcresult, if-no-files-found: ignore }
