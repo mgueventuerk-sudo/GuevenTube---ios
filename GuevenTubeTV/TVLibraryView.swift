@@ -97,6 +97,7 @@ struct TVLocalPlaylistView: View {
             }.tvPage().padding(.vertical, 30)
         }
         .task { await reload() }
+        .tvSubpage()
     }
 
     private func reload() async {

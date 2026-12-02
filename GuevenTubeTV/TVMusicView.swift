@@ -54,8 +54,7 @@ struct TVLikedSongsView: View {
                 switch music.likedState {
                 case .idle, .loading: ProgressView()
                 case .signedOut: Text("Nicht angemeldet. Melde dich im Konto-Tab mit YouTube an.").foregroundStyle(.secondary)
-                case .rejected: Text("YouTube Music hat die Anmeldung für diese Liste nicht akzeptiert.").foregroundStyle(.secondary)
-                case .failed(let message): Text(message).foregroundStyle(.secondary)
+                case .failed(let message): Text("Lieblingssongs konnten nicht geladen werden: \(message)").foregroundStyle(.secondary)
                 case .loaded:
                     if music.liked.isEmpty {
                         Text("Keine Lieblingssongs in YouTube Music gefunden.").foregroundStyle(.secondary)
@@ -73,6 +72,7 @@ struct TVLikedSongsView: View {
             .tvPage().padding(.vertical, 30)
         }
         .task { await music.loadLiked() }
+        .tvSubpage()
     }
 }
 
@@ -105,5 +105,6 @@ struct TVMusicDetailView: View {
         .task {
             do { detail = try await music.detail(collection.browseId) } catch { self.error = GTError.text(error) }
         }
+        .tvSubpage()
     }
 }

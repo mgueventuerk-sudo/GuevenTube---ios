@@ -193,37 +193,68 @@ final class MusicModel: ObservableObject {
 
     // MARK: Lieblingssongs von YouTube Music („Gefällt mir“-Playlist `VLLM`, braucht das angemeldete Konto)
 
-    enum LikedState: Equatable { case idle, loading, loaded, signedOut, rejected, failed(String) }
+    enum LikedState: Equatable { case idle, loading, loaded, signedOut, failed(String) }
     @Published private(set) var liked: [MusicSong] = []
     @Published private(set) var likedState: LikedState = .idle
     private final class AcceptedFlag: @unchecked Sendable { var value = false }
 
+    /// Erst YouTube Music (`WEB_REMIX`); lehnt es den Token ab oder liefert nichts, dieselbe Playlist über den TV-Client,
+    /// mit dem auch Verlauf und Abos funktionieren.
     func loadLiked() async {
         guard likedState != .loading else { return }
         likedState = .loading
         let service = app.env.innerTube
         guard await service.hasAccount() else { likedState = .signedOut; return }
+        var note: String?
+        do {
+            if let songs = try await likedFromMusic(service), !songs.isEmpty { liked = songs; likedState = .loaded; return }
+        } catch { note = GTError.text(error) }
+        do {
+            liked = try await likedFromYouTube(service)
+            likedState = liked.isEmpty ? (note.map { .failed($0) } ?? .loaded) : .loaded
+        } catch { likedState = .failed(GTError.text(error)) }
+    }
+
+    /// `nil`: YouTube Music hat den Token abgelehnt (anonyme Antwort wäre eine leere Seite).
+    private func likedFromMusic(_ service: InnerTubeService) async throws -> [MusicSong]? {
         let accepted = AcceptedFlag()
         func call(_ payload: [(String, JSON)]) async throws -> JSON {
             try await service.music("browse", withAccount: true, accountAccepted: { accepted.value = $0 }, payload: payload)
         }
-        do {
-            let first = try await call([("browseId", .string("VLLM"))])
-            // Lehnt YouTube Music den Token ab, kommt anonym eine leere Seite zurück: nicht als „keine Lieblingssongs“ ausgeben.
-            guard accepted.value else { likedState = .rejected; return }
-            var songs = MusicParser.parseDetail(first).tracks
-            var token = MusicParser.parseSections(first).continuation
-            var pages = 0
-            while let t = token, pages < 20 {
-                pages += 1
-                let page = MusicParser.parseSections(try await call([("continuation", .string(t))]))
-                songs += page.sections.flatMap(\.items).compactMap { if case .song(let s) = $0 { return s } else { return nil } }
-                token = page.continuation == t ? nil : page.continuation
+        let first = try await call([("browseId", .string("VLLM"))])
+        guard accepted.value else { return nil }
+        var songs = MusicParser.parseDetail(first).tracks
+        var token = MusicParser.parseSections(first).continuation
+        var pages = 0
+        while let t = token, pages < 20 {
+            pages += 1
+            let page = MusicParser.parseSections(try await call([("continuation", .string(t))]))
+            songs += page.sections.flatMap(\.items).compactMap { if case .song(let s) = $0 { return s } else { return nil } }
+            token = page.continuation == t ? nil : page.continuation
+        }
+        return Self.unique(songs)
+    }
+
+    private func likedFromYouTube(_ service: InnerTubeService) async throws -> [MusicSong] {
+        var songs: [MusicSong] = []
+        var token: String?
+        var json = try await service.browse(browseId: "VLLM")
+        for _ in 0..<20 {
+            let page = InnerTubeParser.parseFeed(json, defaultShelfTitle: "Lieblingssongs")
+            songs += page.shelves.flatMap(\.items).map {
+                MusicSong(videoId: $0.videoId, title: $0.title, artists: $0.channelName, album: nil,
+                          thumbnailUrl: $0.thumbnailUrl, durationSeconds: $0.durationSeconds)
             }
-            var seen = Set<String>()
-            liked = songs.filter { seen.insert($0.videoId).inserted }
-            likedState = .loaded
-        } catch { likedState = .failed(GTError.text(error)) }
+            guard let t = page.continuation, t != token else { break }
+            token = t
+            json = try await service.browse(browseId: nil, continuation: t)
+        }
+        return Self.unique(songs)
+    }
+
+    private static func unique(_ songs: [MusicSong]) -> [MusicSong] {
+        var seen = Set<String>()
+        return songs.filter { !$0.videoId.isEmpty && seen.insert($0.videoId).inserted }
     }
 
     // MARK: Warteschlange

@@ -81,8 +81,14 @@ struct TVRootView: View {
     @AppStorage(TVWorld.key) private var world = "video"
 
     @FocusState private var topFocus: TVTopFocus?
+    @ObservedObject private var navDepth = TVNavDepth.shared
     /// Bereits geöffnete Reiter bleiben im Speicher (Suche, Mediathek behalten ihren Zustand wie bei `TabView`).
     @State private var visited: Set<Int> = [UserDefaults.standard.integer(forKey: "tab")]
+
+    private var exitAction: (() -> Void)? {
+        if navDepth.count > 0 || (topFocus != nil && tab == 0) { return nil }
+        return { if topFocus == nil { topFocus = .tab(tab) } else { tab = 0; topFocus = .tab(0) } }
+    }
 
     @ViewBuilder private func page(_ id: Int) -> some View {
         switch id {
@@ -131,6 +137,9 @@ struct TVRootView: View {
         }
         .overlay { TVKidsLock().environmentObject(kids) }
         .task { kids.start(player: app.player); await kids.refreshPin() }
+        // Menü-Taste von innen nach außen: Unterseiten schließt das System, danach Fokus in die obere Leiste, dann Start;
+        // erst auf Start mit Fokus in der Leiste beendet das System die App (kein Handler = Standardverhalten).
+        .onExitCommand(perform: exitAction)
         // Play/Pause der Fernbedienung steuert die Hintergrundwiedergabe von überall, ohne die Leiste anzuwählen.
         .onPlayPauseCommand { if app.current != nil, !app.showPlayer { app.player.toggle() } }
     }

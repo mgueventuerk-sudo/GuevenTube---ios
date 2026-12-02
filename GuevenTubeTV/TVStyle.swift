@@ -109,3 +109,16 @@ struct TVIconStyle: ButtonStyle {
         }
     }
 }
+
+/// Zählt geöffnete Unterseiten (Detail, Playlist). Menü-Taste: erst diese schließen (macht das System), dann erst Start/App.
+@MainActor final class TVNavDepth: ObservableObject {
+    static let shared = TVNavDepth()
+    @Published var count = 0
+}
+
+extension View {
+    /// Als Unterseite markieren, damit das Root-Menü nicht dazwischenfunkt, solange sie offen ist.
+    func tvSubpage() -> some View {
+        onAppear { TVNavDepth.shared.count += 1 }.onDisappear { TVNavDepth.shared.count = max(0, TVNavDepth.shared.count - 1) }
+    }
+}

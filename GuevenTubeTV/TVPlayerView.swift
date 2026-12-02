@@ -89,6 +89,27 @@ struct TVNowPlayingView: View {
     @EnvironmentObject var music: MusicModel
     @ObservedObject private var sleep = TVSleepTimer.shared
     @State private var showLyrics = false
+    private enum Control: Hashable { case shuffle, previous, play, next, lyrics, sleep, repeatMode }
+    @FocusState private var control: Control?
+
+    private var captionText: String? {
+        switch control {
+        case .shuffle: return music.queue.shuffle ? "Zufallswiedergabe: an" : "Zufallswiedergabe: aus"
+        case .lyrics: return showLyrics ? "Songtext ausblenden" : "Songtext anzeigen"
+        case .sleep: return "Schlaf-Timer: pausiert die Wiedergabe nach der gewählten Zeit"
+        case .repeatMode:
+            switch music.queue.repeatMode { case .off: return "Wiederholen: aus"; case .one: return "Wiederholen: aktueller Titel"; default: return "Wiederholen: alle Titel" }
+        default: return nil
+        }
+    }
+
+    @ViewBuilder private var caption: some View {
+        if let text = captionText { Text(text).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
+        else if let end = sleep.endsAt, end > .now {
+            HStack(spacing: 8) { Image(systemName: "moon.zzz.fill"); Text(timerInterval: Date.now...end, countsDown: true).monospacedDigit() }
+                .font(.callout).foregroundStyle(GT.accent)
+        } else { Text(" ").font(.callout) }
+    }
 
     static func clock(_ ms: Int64) -> String { TVVideoCard.format(max(0, ms) / 1000) }
 
@@ -100,25 +121,29 @@ struct TVNowPlayingView: View {
                 Text(song?.title ?? "").font(.title2.bold()).lineLimit(2).multilineTextAlignment(.center)
                 Text(song?.artists ?? "").font(.title3).foregroundStyle(.secondary).lineLimit(1)
                 TVNowProgress(player: player)
-                HStack(spacing: 14) {
-                    Button { music.toggleShuffle() } label: { Image(systemName: "shuffle").foregroundStyle(music.queue.shuffle ? GT.accent : .primary) }.accessibilityLabel("Zufall")
-                    Button { music.previous() } label: { Image(systemName: "backward.fill") }.accessibilityLabel("Vorheriger Titel")
-                    TVPlayPauseButton(player: player)
-                    Button { music.next() } label: { Image(systemName: "forward.fill") }.accessibilityLabel("Nächster Titel")
-                    Button { showLyrics.toggle(); if showLyrics { Task { await music.loadLyrics() } } } label: { Image(systemName: "text.quote").foregroundStyle(showLyrics ? GT.accent : .primary) }.accessibilityLabel("Songtext")
+                HStack(spacing: 22) {
+                    Button { music.toggleShuffle() } label: { Image(systemName: "shuffle").foregroundStyle(music.queue.shuffle ? GT.accent : .primary) }
+                        .focused($control, equals: .shuffle).accessibilityLabel("Zufall")
+                    Button { music.previous() } label: { Image(systemName: "backward.fill") }
+                        .focused($control, equals: .previous).accessibilityLabel("Vorheriger Titel")
+                    TVPlayPauseButton(player: player).focused($control, equals: .play)
+                    Button { music.next() } label: { Image(systemName: "forward.fill") }
+                        .focused($control, equals: .next).accessibilityLabel("Nächster Titel")
+                    Button { showLyrics.toggle(); if showLyrics { Task { await music.loadLyrics() } } } label: { Image(systemName: "text.quote").foregroundStyle(showLyrics ? GT.accent : .primary) }
+                        .focused($control, equals: .lyrics).accessibilityLabel("Songtext")
                     Menu {
                         ForEach([15, 30, 45, 60], id: \.self) { m in Button("\(m) Minuten") { sleep.set(minutes: m, player: player) } }
                         Button("Aus", role: .destructive) { sleep.set(minutes: nil, player: player) }
                     } label: { Image(systemName: sleep.endsAt == nil ? "moon.zzz" : "moon.zzz.fill").foregroundStyle(sleep.endsAt == nil ? .primary : GT.accent) }
-                    .accessibilityLabel("Schlaf-Timer")
-                    if let end = sleep.endsAt, end > .now {
-                        Text(timerInterval: Date.now...end, countsDown: true).font(.subheadline).monospacedDigit().foregroundStyle(GT.accent)
-                    }
-                    Button { music.cycleRepeat() } label: { Image(systemName: music.queue.repeatMode == .one ? "repeat.1" : "repeat").foregroundStyle(music.queue.repeatMode == .off ? .primary : GT.accent) }.accessibilityLabel("Wiederholen")
+                    .focused($control, equals: .sleep).accessibilityLabel("Schlaf-Timer")
+                    Button { music.cycleRepeat() } label: { Image(systemName: music.queue.repeatMode == .one ? "repeat.1" : "repeat").foregroundStyle(music.queue.repeatMode == .off ? .primary : GT.accent) }
+                        .focused($control, equals: .repeatMode).accessibilityLabel("Wiederholen")
                 }
                 .buttonStyle(TVIconStyle())
+                // Kurzinfo zur gerade angewählten Taste (nur dort, wo das Symbol nicht für sich spricht); sonst Restzeit des Schlaf-Timers.
+                caption
             }
-            .frame(width: 600)
+            .frame(width: 700)
             .focusSection()
             if showLyrics {
                 ScrollView {
