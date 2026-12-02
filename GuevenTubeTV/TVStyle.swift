@@ -66,11 +66,16 @@ struct TVThumb: View {
     @Environment(\.isFocused) private var focused
 
     var body: some View {
-        AsyncImage(url: URL(string: url ?? "")) { phase in
-            if case .success(let image) = phase { image.resizable().aspectRatio(contentMode: .fill) }
-            else { LinearGradient(colors: [Color.white.opacity(0.10), Color.white.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing) }
-        }
-        .aspectRatio(aspect, contentMode: .fit)
+        // Größe bestimmt allein die leere Fläche; das Bild liegt nur als Overlay darüber. Sonst bläht ein großes Cover
+        // (fill) die Ansicht über ihren Rahmen auf und überdeckt den Text daneben.
+        Color.clear
+            .aspectRatio(aspect, contentMode: .fit)
+            .overlay {
+                AsyncImage(url: URL(string: url ?? "")) { phase in
+                    if case .success(let image) = phase { image.resizable().aspectRatio(contentMode: .fill) }
+                    else { LinearGradient(colors: [Color.white.opacity(0.10), Color.white.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing) }
+                }
+            }
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GT.accent, lineWidth: focused ? 4 : 0))
         .shadow(color: focused ? GT.accent.opacity(0.45) : .black.opacity(0.35), radius: focused ? 30 : 10, y: focused ? 14 : 6)

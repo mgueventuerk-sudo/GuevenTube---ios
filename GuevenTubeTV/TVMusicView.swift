@@ -11,6 +11,11 @@ struct TVMusicView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
+                    if query.isEmpty && music.searchQuery.isEmpty {
+                        NavigationLink { TVLikedSongsView() } label: {
+                            Label("Lieblingssongs", systemImage: "heart.fill").padding(10)
+                        }
+                    }
                     if !query.isEmpty || !music.searchQuery.isEmpty {
                         Picker("Filter", selection: Binding(get: { music.filter }, set: { f in Task { await music.setFilter(f) } })) {
                             ForEach(MusicModel.SearchFilter.allCases) { Text($0.title).tag($0) }
@@ -35,6 +40,39 @@ struct TVMusicView: View {
             .task { if music.sections.isEmpty { await music.loadHome() } }
         }
         .environment(\.tvOpenCollection) { path.append($0) }
+    }
+}
+
+/// Lieblingssongs aus YouTube Music („Gefällt mir“), nicht die lokale Herz-Liste.
+struct TVLikedSongsView: View {
+    @EnvironmentObject var music: MusicModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("Lieblingssongs").font(.title2.bold())
+                switch music.likedState {
+                case .idle, .loading: ProgressView()
+                case .signedOut: Text("Nicht angemeldet. Melde dich im Konto-Tab mit YouTube an.").foregroundStyle(.secondary)
+                case .rejected: Text("YouTube Music hat die Anmeldung für diese Liste nicht akzeptiert.").foregroundStyle(.secondary)
+                case .failed(let message): Text(message).foregroundStyle(.secondary)
+                case .loaded:
+                    if music.liked.isEmpty {
+                        Text("Keine Lieblingssongs in YouTube Music gefunden.").foregroundStyle(.secondary)
+                    } else {
+                        HStack {
+                            Button { music.play(music.liked, index: 0) } label: { Label("Alle abspielen", systemImage: "play.fill").padding(10) }
+                            Button { music.play(music.liked, index: 0); music.toggleShuffle() } label: { Label("Zufällig", systemImage: "shuffle").padding(10) }
+                        }
+                        ForEach(Array(music.liked.enumerated()), id: \.offset) { i, s in
+                            TVSongRow(song: s) { music.play(music.liked, index: i) }
+                        }
+                    }
+                }
+            }
+            .tvPage().padding(.vertical, 30)
+        }
+        .task { await music.loadLiked() }
     }
 }
 

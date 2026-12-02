@@ -191,6 +191,41 @@ final class MusicModel: ObservableObject {
         try await app.env.innerTube.music(endpoint, withAccount: false, payload: payload)
     }
 
+    // MARK: Lieblingssongs von YouTube Music („Gefällt mir“-Playlist `VLLM`, braucht das angemeldete Konto)
+
+    enum LikedState: Equatable { case idle, loading, loaded, signedOut, rejected, failed(String) }
+    @Published private(set) var liked: [MusicSong] = []
+    @Published private(set) var likedState: LikedState = .idle
+    private final class AcceptedFlag: @unchecked Sendable { var value = false }
+
+    func loadLiked() async {
+        guard likedState != .loading else { return }
+        likedState = .loading
+        let service = app.env.innerTube
+        guard await service.hasAccount() else { likedState = .signedOut; return }
+        let accepted = AcceptedFlag()
+        func call(_ payload: [(String, JSON)]) async throws -> JSON {
+            try await service.music("browse", withAccount: true, accountAccepted: { accepted.value = $0 }, payload: payload)
+        }
+        do {
+            let first = try await call([("browseId", .string("VLLM"))])
+            // Lehnt YouTube Music den Token ab, kommt anonym eine leere Seite zurück: nicht als „keine Lieblingssongs“ ausgeben.
+            guard accepted.value else { likedState = .rejected; return }
+            var songs = MusicParser.parseDetail(first).tracks
+            var token = MusicParser.parseSections(first).continuation
+            var pages = 0
+            while let t = token, pages < 20 {
+                pages += 1
+                let page = MusicParser.parseSections(try await call([("continuation", .string(t))]))
+                songs += page.sections.flatMap(\.items).compactMap { if case .song(let s) = $0 { return s } else { return nil } }
+                token = page.continuation == t ? nil : page.continuation
+            }
+            var seen = Set<String>()
+            liked = songs.filter { seen.insert($0.videoId).inserted }
+            likedState = .loaded
+        } catch { likedState = .failed(GTError.text(error)) }
+    }
+
     // MARK: Warteschlange
 
     func play(_ songs: [MusicSong], index: Int = 0) {
