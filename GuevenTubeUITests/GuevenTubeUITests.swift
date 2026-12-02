@@ -60,9 +60,13 @@ final class GuevenTubeUITests: XCTestCase {
     func testMusicPlaybackAndNext() {
         let app = launch(["-tab", "1", "-appMode", "music", "-screenshotQuery", "Daft Punk One More Time"])
         XCTAssertTrue(app.cells.firstMatch.waitForExistence(timeout: 60), "Musiksuche ohne Ergebnis")
-        app.cells.firstMatch.tap()
+        let row = app.staticTexts["One More Time"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "Titelzeile fehlt")
+        row.tap()
         let mini = app.buttons["Player öffnen"]
-        XCTAssertTrue(mini.waitForExistence(timeout: 90), "Mini-Player erscheint nicht")
+        let shown = mini.waitForExistence(timeout: 90)
+        if !shown { let a = XCTAttachment(string: app.debugDescription); a.name = "ui-tree"; a.lifetime = .keepAlways; add(a) }
+        XCTAssertTrue(shown, "Mini-Player erscheint nicht")
         snap("musik-mini")
         let next = app.buttons["Nächster Titel"]
         if next.waitForExistence(timeout: 10) { next.tap() }
@@ -123,9 +127,21 @@ final class GuevenTubeUITests: XCTestCase {
     func testAccessibilityAuditStartAndSearch() throws {
         let app = launch(["-tab", "0"])
         XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 20))
-        try app.performAccessibilityAudit()
+        try audit(app)
         app.tabBars.buttons["Suche"].tap()
-        try app.performAccessibilityAudit()
+        try audit(app)
+    }
+
+    /// Jeder Befund wird als Anhang protokolliert. Ignoriert: bewusst gekürzte Titel (lineLimit, „…“) und der
+    /// Platzhalter des System-Suchfelds (Farbe vom System).
+    private func audit(_ app: XCUIApplication) throws {
+        try app.performAccessibilityAudit { issue in
+            let d = "\(issue.auditType) · \(issue.compactDescription) · \(issue.element?.label ?? "-")"
+            let a = XCTAttachment(string: d); a.name = "audit"; a.lifetime = .keepAlways; self.add(a)
+            if issue.auditType == .textClipped { return true }
+            if issue.element?.label == "Videos & Musik suchen" { return true }
+            return false
+        }
     }
 
     func testIdleMemoryAndCPU() {

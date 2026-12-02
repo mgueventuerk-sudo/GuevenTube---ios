@@ -32,13 +32,13 @@ final class GuevenTubeTVUITests: XCTestCase {
 
     func testWorldBarReachableWithRemote() {
         let app = launch(["-tab", "0", "-appMode", "video"])
-        XCTAssertTrue(app.buttons["Musik"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["Musik"].firstMatch.waitForExistence(timeout: 30))
         press(.up, 2)
-        XCTAssertTrue(app.buttons["Video"].hasFocus || app.buttons["Musik"].hasFocus, "Video|Musik-Leiste ist mit der Fernbedienung nicht erreichbar")
+        XCTAssertTrue(app.buttons["Video"].firstMatch.hasFocus || app.buttons["Musik"].firstMatch.hasFocus, "Video|Musik-Leiste ist mit der Fernbedienung nicht erreichbar")
         press(.right)
-        XCTAssertTrue(app.buttons["Musik"].hasFocus, "Fokus wandert nicht von Video zu Musik")
+        XCTAssertTrue(app.buttons["Musik"].firstMatch.hasFocus, "Fokus wandert nicht von Video zu Musik")
         press(.select)
-        XCTAssertTrue(app.buttons["Musik"].isSelected, "Musik-Welt lässt sich nicht wählen")
+        XCTAssertTrue(app.buttons["Musik"].firstMatch.isSelected, "Musik-Welt lässt sich nicht wählen")
         snap("tv-welt-musik")
     }
 
@@ -70,18 +70,18 @@ final class GuevenTubeTVUITests: XCTestCase {
 
     func testWorldSwitchChangesStartContent() {
         let app = launch(["-tab", "0", "-appMode", "video"])
-        XCTAssertTrue(app.buttons["Musik"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["Musik"].firstMatch.waitForExistence(timeout: 30))
         snap("tv-vorher")
         press(.up, 2); press(.right); press(.select)
-        XCTAssertTrue(app.buttons["Musik"].isSelected)
+        XCTAssertTrue(app.buttons["Musik"].firstMatch.isSelected)
         Thread.sleep(forTimeInterval: 5); snap("tv-nachher")
         press(.left); press(.select)
-        XCTAssertTrue(app.buttons["Video"].isSelected, "Zurück zur Video-Welt klappt nicht")
+        XCTAssertTrue(app.buttons["Video"].firstMatch.isSelected, "Zurück zur Video-Welt klappt nicht")
     }
 
     func testMusicHomeLoads() {
         let app = launch(["-tab", "0", "-appMode", "music"])
-        XCTAssertTrue(app.buttons["Musik"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["Musik"].firstMatch.waitForExistence(timeout: 30))
         Thread.sleep(forTimeInterval: 25)
         snap("tv-musik-start")
         XCTAssertEqual(app.state, .runningForeground)
