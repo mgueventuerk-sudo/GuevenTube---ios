@@ -184,7 +184,7 @@ jobs:
     # Blockierendes Gate: Zeilenabdeckung von GuevenCore darf den Mindestwert nicht unterschreiten (Wert in `CORE_MIN`).
     runs-on: macos-15
     env:
-      CORE_MIN: "90"
+      CORE_MIN: "93"
     steps:
       - uses: actions/checkout@v4
       - name: Kennungen einsetzen (Repository-Secrets)

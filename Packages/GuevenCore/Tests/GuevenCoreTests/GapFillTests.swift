@@ -122,4 +122,11 @@ final class GapFillTests: XCTestCase {
     func testByteRangeDescription() {
         XCTAssertEqual(ByteRange(start: 5, end: 9).description, "5-9")
     }
+
+    func testPlaybackSourceAudioOnlyFlag() {
+        XCTAssertTrue(PlaybackSource.audioOnly(url: "u").isAudioOnly)
+        XCTAssertFalse(PlaybackSource.hls(url: "u").isAudioOnly)
+        XCTAssertFalse(PlaybackSource.progressive(url: "u", height: 360).isAudioOnly)
+        XCTAssertFalse(PlaybackSource.separate(videoUrl: "v", audioUrl: "a", height: 720).isAudioOnly)
+    }
 }
