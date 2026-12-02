@@ -180,10 +180,11 @@ jobs:
         run: sh scripts/inject-secrets.sh
       - run: swift test --package-path Packages/GuevenCore --sanitize=thread
       - run: swift test --package-path Packages/GuevenCore --sanitize=address
-  coverage:
-    # Messbare Abdeckung: Zeilenabdeckung je Datei (GuevenCore und App) im Job-Zusammenfassungsfenster.
+  coverage-core:
+    # Blockierendes Gate: Zeilenabdeckung von GuevenCore darf den Mindestwert nicht unterschreiten (Wert in `CORE_MIN`).
     runs-on: macos-15
-    continue-on-error: true
+    env:
+      CORE_MIN: "90"
     steps:
       - uses: actions/checkout@v4
       - name: Kennungen einsetzen (Repository-Secrets)
@@ -196,7 +197,22 @@ jobs:
         run: |
           swift test --package-path Packages/GuevenCore --enable-code-coverage
           J=$(swift test --package-path Packages/GuevenCore --show-codecov-path)
-          mkdir -p build; python3 scripts/coverage_report.py core "$J" | tee -a "$GITHUB_STEP_SUMMARY" build/coverage-core.md
+          mkdir -p build; python3 scripts/coverage_report.py core "$J" "$CORE_MIN" | tee -a "$GITHUB_STEP_SUMMARY" build/coverage-core.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: GuevenCore-coverage, path: build/coverage-core.md, if-no-files-found: ignore }
+  coverage:
+    # App-Abdeckung (nur Unit-Tests), nicht blockierend: Orientierung, welche Screens nur die UI-Tests berühren.
+    runs-on: macos-15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kennungen einsetzen (Repository-Secrets)
+        env:
+          YT_TV_CLIENT_ID: ${{ secrets.YT_TV_CLIENT_ID }}
+          YT_TV_CLIENT_SECRET: ${{ secrets.YT_TV_CLIENT_SECRET }}
+          YT_WEB_API_KEY: ${{ secrets.YT_WEB_API_KEY }}
+        run: sh scripts/inject-secrets.sh
       - run: brew install xcodegen
       - run: xcodegen generate
       - name: App-Abdeckung (Unit-Tests im iPhone-Simulator)
@@ -207,4 +223,4 @@ jobs:
           python3 scripts/coverage_report.py app build/app-coverage.json | tee -a "$GITHUB_STEP_SUMMARY" build/coverage-app.md
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: GuevenTube-coverage, path: "build/coverage-core.md\nbuild/coverage-app.md\nbuild/app-coverage.json", if-no-files-found: ignore }
+        with: { name: GuevenTube-coverage, path: "build/coverage-app.md\nbuild/app-coverage.json", if-no-files-found: ignore }

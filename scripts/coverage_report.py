@@ -23,14 +23,20 @@ def ranges(lines):
 
 
 def uncovered_lines(segments):
-    # Segment: [Zeile, Spalte, Zähler, hatZähler, Regionsanfang, Lücke]; ein Zähler gilt bis zum nächsten Segment.
-    lines = set()
-    for i, s in enumerate(segments):
-        line, count, has = s[0], s[2], s[3]
-        if not has or s[5] or count != 0: continue
-        end = segments[i + 1][0] if i + 1 < len(segments) else line
-        lines.update(range(line, max(line, end - (1 if i + 1 < len(segments) and segments[i + 1][1] == 1 else 0)) + 1))
-    return lines
+    """Zeilengenau wie llvm-cov: Zähler = Segment, das in die Zeile hineinreicht, oder das Maximum der dort beginnenden Regionen."""
+    by_line = {}
+    for s in segments: by_line.setdefault(s[0], []).append(s)
+    if not by_line: return set()
+    out, wrapped = set(), None
+    for line in range(min(by_line), max(by_line) + 1):
+        starts = [s for s in by_line.get(line, []) if s[3] and s[4] and not s[5]]
+        count, mapped = None, False
+        if wrapped is not None and wrapped[3]: count, mapped = wrapped[2], True
+        for s in starts:
+            count = s[2] if count is None else max(count, s[2]); mapped = True
+        if mapped and count == 0: out.add(line)
+        if by_line.get(line): wrapped = by_line[line][-1]
+    return out
 
 
 def core(path):
