@@ -108,3 +108,73 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: GuevenTube-simulator-shots, path: shots, if-no-files-found: ignore }
+  ui-ios:
+    # Oberflächen-, Zugänglichkeits- und Ressourcentests im iPhone-Simulator (Netz: echtes YouTube).
+    runs-on: macos-15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kennungen einsetzen (Repository-Secrets)
+        env:
+          YT_TV_CLIENT_ID: ${{ secrets.YT_TV_CLIENT_ID }}
+          YT_TV_CLIENT_SECRET: ${{ secrets.YT_TV_CLIENT_SECRET }}
+          YT_WEB_API_KEY: ${{ secrets.YT_WEB_API_KEY }}
+        run: sh scripts/inject-secrets.sh
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Simulator suchen und starten
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available iPhone | grep -m1 -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Oberflächentests
+        run: xcodebuild test -project GuevenTube.xcodeproj -scheme GuevenTubeUI -destination "id=${{ steps.sim.outputs.udid }}" -resultBundlePath build/ui-ios.xcresult CODE_SIGNING_ALLOWED=NO
+      - name: Bildschirmfotos aus dem Ergebnis holen
+        if: always()
+        run: xcrun xcresulttool export attachments --path build/ui-ios.xcresult --output-path build/ui-ios-shots || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: GuevenTube-ui-ios, path: "build/ui-ios.xcresult\nbuild/ui-ios-shots", if-no-files-found: ignore }
+  ui-tvos:
+    # Fernbedienungs-Fokustests im Apple-TV-Simulator.
+    runs-on: macos-15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kennungen einsetzen (Repository-Secrets)
+        env:
+          YT_TV_CLIENT_ID: ${{ secrets.YT_TV_CLIENT_ID }}
+          YT_TV_CLIENT_SECRET: ${{ secrets.YT_TV_CLIENT_SECRET }}
+          YT_WEB_API_KEY: ${{ secrets.YT_WEB_API_KEY }}
+        run: sh scripts/inject-secrets.sh
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Simulator suchen und starten
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available | grep 'Apple TV' | grep -m1 -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Oberflächentests
+        run: xcodebuild test -project GuevenTube.xcodeproj -scheme GuevenTubeTVUI -destination "id=${{ steps.sim.outputs.udid }}" -resultBundlePath build/ui-tvos.xcresult CODE_SIGNING_ALLOWED=NO
+      - name: Bildschirmfotos aus dem Ergebnis holen
+        if: always()
+        run: xcrun xcresulttool export attachments --path build/ui-tvos.xcresult --output-path build/ui-tvos-shots || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: GuevenTube-ui-tvos, path: "build/ui-tvos.xcresult\nbuild/ui-tvos-shots", if-no-files-found: ignore }
+  sanitizers:
+    # Thread- und Address-Sanitizer über die GuevenCore-Tests (Datenrennen, Speicherfehler).
+    runs-on: macos-15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kennungen einsetzen (Repository-Secrets)
+        env:
+          YT_TV_CLIENT_ID: ${{ secrets.YT_TV_CLIENT_ID }}
+          YT_TV_CLIENT_SECRET: ${{ secrets.YT_TV_CLIENT_SECRET }}
+          YT_WEB_API_KEY: ${{ secrets.YT_WEB_API_KEY }}
+        run: sh scripts/inject-secrets.sh
+      - run: swift test --package-path Packages/GuevenCore --sanitize=thread
+      - run: swift test --package-path Packages/GuevenCore --sanitize=address

@@ -66,7 +66,11 @@ struct TVSearchView: View {
                 }
             }
             .onChange(of: world) { _, w in scope = w == "music" ? .music : .all }
-            .task { recent = await library.recentSearches() }
+            .task {
+                recent = await library.recentSearches()
+                // Startargument `-screenshotQuery …` (nur CI-Tests/Bildschirmfotos): Suche automatisch auslösen.
+                if query.isEmpty, let q = UserDefaults.standard.string(forKey: "screenshotQuery"), !q.isEmpty { query = q }
+            }
         }
     }
 

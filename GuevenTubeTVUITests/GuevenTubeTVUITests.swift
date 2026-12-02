@@ -1,0 +1,76 @@
+import XCTest
+
+/// Fernbedienungs-Tests im Apple-TV-Simulator: prüfen die Fokus-Wege, die auf dem Gerät Probleme machten.
+final class GuevenTubeTVUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = true }
+    private let remote = XCUIRemote.shared
+
+    private func launch(_ args: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = args
+        app.launch()
+        return app
+    }
+
+    private func snap(_ name: String) {
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = name; a.lifetime = .keepAlways; add(a)
+    }
+
+    private func press(_ b: XCUIRemote.Button, _ times: Int = 1) {
+        for _ in 0..<times { remote.press(b); Thread.sleep(forTimeInterval: 0.6) }
+    }
+
+    func testTopBarsExistAndStartIsFocused() {
+        let app = launch(["-tab", "0", "-appMode", "video"])
+        for t in ["Video", "Musik", "Start", "Suche", "Mediathek", "Konto"] {
+            XCTAssertTrue(app.buttons[t].waitForExistence(timeout: 30), "\(t) fehlt in der oberen Leiste")
+        }
+        XCTAssertTrue(app.buttons["Start"].hasFocus, "Start-Reiter hat zu Beginn keinen Fokus")
+        snap("tv-start")
+    }
+
+    func testWorldBarReachableWithRemote() {
+        let app = launch(["-tab", "0", "-appMode", "video"])
+        XCTAssertTrue(app.buttons["Musik"].waitForExistence(timeout: 30))
+        press(.up, 2)
+        XCTAssertTrue(app.buttons["Video"].hasFocus || app.buttons["Musik"].hasFocus, "Video|Musik-Leiste ist mit der Fernbedienung nicht erreichbar")
+        press(.right)
+        XCTAssertTrue(app.buttons["Musik"].hasFocus, "Fokus wandert nicht von Video zu Musik")
+        press(.select)
+        XCTAssertTrue(app.buttons["Musik"].isSelected, "Musik-Welt lässt sich nicht wählen")
+        snap("tv-welt-musik")
+    }
+
+    func testFocusWalksAcrossTabs() {
+        let app = launch(["-tab", "0", "-appMode", "video"])
+        XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 30))
+        press(.right); XCTAssertTrue(app.buttons["Suche"].hasFocus, "Fokus: Start → Suche")
+        press(.right); XCTAssertTrue(app.buttons["Mediathek"].hasFocus, "Fokus: Suche → Mediathek")
+        press(.right); XCTAssertTrue(app.buttons["Konto"].hasFocus, "Fokus: Mediathek → Konto")
+        press(.left, 3); XCTAssertTrue(app.buttons["Start"].hasFocus, "Fokus: zurück auf Start")
+    }
+
+    func testSearchShowsResults() {
+        let app = launch(["-tab", "1", "-appMode", "video", "-screenshotQuery", "Daft Punk"])
+        // Die Abschnittstitel erscheinen nur, wenn es Ergebnisse gibt.
+        let any = app.staticTexts["Videos"].waitForExistence(timeout: 60) || app.staticTexts["Musik"].exists
+        snap("tv-suche")
+        XCTAssertTrue(any, "Suche zeigt keine Ergebnisse")
+    }
+
+    func testMusicHomeLoads() {
+        let app = launch(["-tab", "0", "-appMode", "music"])
+        XCTAssertTrue(app.buttons["Musik"].waitForExistence(timeout: 30))
+        Thread.sleep(forTimeInterval: 25)
+        snap("tv-musik-start")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    func testIdleMemoryAndCPU() {
+        let app = launch(["-tab", "0"])
+        _ = app.buttons["Start"].waitForExistence(timeout: 30)
+        let o = XCTMeasureOptions(); o.iterationCount = 3
+        measure(metrics: [XCTMemoryMetric(application: app), XCTCPUMetric(application: app)], options: o) { Thread.sleep(forTimeInterval: 8) }
+    }
+}
