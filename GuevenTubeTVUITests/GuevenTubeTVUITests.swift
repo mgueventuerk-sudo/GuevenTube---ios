@@ -31,7 +31,7 @@ final class GuevenTubeTVUITests: XCTestCase {
     }
 
     func testWorldBarReachableWithRemote() {
-        let app = launch(["-tab", "0", "-appMode", "video"])
+        let app = launch(["-tab", "0"]) // ohne -appMode: ein Startargument überdeckt sonst jede Änderung in den UserDefaults
         XCTAssertTrue(app.buttons["Musik"].firstMatch.waitForExistence(timeout: 30))
         press(.up, 2)
         XCTAssertTrue(app.buttons["Video"].firstMatch.hasFocus || app.buttons["Musik"].firstMatch.hasFocus, "Video|Musik-Leiste ist mit der Fernbedienung nicht erreichbar")
@@ -69,7 +69,7 @@ final class GuevenTubeTVUITests: XCTestCase {
     }
 
     func testWorldSwitchChangesStartContent() {
-        let app = launch(["-tab", "0", "-appMode", "video"])
+        let app = launch(["-tab", "0"]) // ohne -appMode: ein Startargument überdeckt sonst jede Änderung in den UserDefaults
         XCTAssertTrue(app.buttons["Musik"].firstMatch.waitForExistence(timeout: 30))
         snap("tv-vorher")
         press(.up, 2); press(.right); press(.select)
