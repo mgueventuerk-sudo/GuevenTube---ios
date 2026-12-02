@@ -108,7 +108,7 @@ final class GapFillTests: XCTestCase {
     // MARK: Konto-Playlists
 
     func testAccountPlaylistsLoadsFromServiceAction() async throws {
-        let response = try JSON.parse(#"{"a":[{"playlistAddToOptionRenderer":{"playlistId":"PL1","title":{"simpleText":"Eins"},"containsSelectedVideos":"ALL"}},{"playlistAddToOptionRenderer":{"playlistId":"PL2","containsSelectedVideos":"NONE"}},{"playlistAddToOptionRenderer":{"title":{"simpleText":"ohne Id"}}}]}"#)
+        let response = try JSONParser.parse(#"{"a":[{"playlistAddToOptionRenderer":{"playlistId":"PL1","title":{"simpleText":"Eins"},"containsSelectedVideos":"ALL"}},{"playlistAddToOptionRenderer":{"playlistId":"PL2","containsSelectedVideos":"NONE"}},{"playlistAddToOptionRenderer":{"title":{"simpleText":"ohne Id"}}}]}"#)
         let svc = AccountPlaylists(action: { endpoint, _ in XCTAssertEqual(endpoint, "playlist/get_add_to_playlist"); return response })
         let lists = try await svc.playlists(for: "vid")
         XCTAssertEqual(lists.map(\.playlistId), ["PL1", "PL2"])

@@ -3,7 +3,7 @@ import XCTest
 
 /// Randfälle der Antwort-Parser mit kleinen, eingebetteten JSON-Dokumenten (die großen Fixtures decken den Normalfall ab).
 final class ParserEdgeCaseTests: XCTestCase {
-    private func json(_ s: String) throws -> JSON { try JSON.parse(s) }
+    private func json(_ s: String) throws -> JSON { try JSONParser.parse(s) }
     private func searchRoot(_ items: String) throws -> JSON {
         try json(#"{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[{"itemSectionRenderer":{"contents":[\#(items)]}}]}}}}}"#)
     }
