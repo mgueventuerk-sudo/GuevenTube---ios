@@ -100,16 +100,35 @@ final class CryptoKitLinkPrimitivesTests: XCTestCase {
         XCTAssertFalse(p.verify(publicKey: Data([9]), message: m, signature: sig), "Kaputter Schlüssel: false statt Absturz")
     }
 
-    func testSealOpenRoundTripAndTamper() throws {
-        let key = p.randomBytes(32), nonce = p.randomBytes(12), text = Data("geheim ✓".utf8)
-        let sealed = try p.seal(key: key, nonce: nonce, plaintext: text)
-        XCTAssertEqual(sealed.count, text.count + 16, "Chiffretext ‖ 16-Byte-Tag")
-        XCTAssertEqual(try p.open(key: key, nonce: nonce, ciphertext: sealed), text)
-        var bad = sealed; bad[0] ^= 1
-        XCTAssertThrowsError(try p.open(key: key, nonce: nonce, ciphertext: bad), "Manipulation muss auffallen")
-        XCTAssertThrowsError(try p.open(key: p.randomBytes(32), nonce: nonce, ciphertext: sealed), "Falscher Schlüssel")
-        XCTAssertThrowsError(try p.open(key: key, nonce: p.randomBytes(12), ciphertext: sealed), "Falsche Nonce")
-        XCTAssertThrowsError(try p.open(key: key, nonce: nonce, ciphertext: Data([1, 2, 3])), "Zu kurz")
+    private func sealed(_ text: Data) throws -> (key: Data, nonce: Data, box: Data) {
+        let key = p.randomBytes(32), nonce = p.randomBytes(12)
+        return (key, nonce, try p.seal(key: key, nonce: nonce, plaintext: text))
+    }
+
+    func testSealOpenRoundTrip() throws {
+        let text = Data("geheim ✓".utf8); let s = try sealed(text)
+        XCTAssertEqual(s.box.count, text.count + 16, "Chiffretext ‖ 16-Byte-Tag")
+        XCTAssertEqual(try p.open(key: s.key, nonce: s.nonce, ciphertext: s.box), text)
+    }
+
+    func testOpenRejectsTamperedCiphertext() throws {
+        let s = try sealed(Data("geheim".utf8))
+        var bad = Data(s.box); bad[bad.startIndex] ^= 1
+        XCTAssertThrowsError(try p.open(key: s.key, nonce: s.nonce, ciphertext: bad))
+    }
+
+    func testOpenRejectsWrongKey() throws {
+        let s = try sealed(Data("geheim".utf8))
+        XCTAssertThrowsError(try p.open(key: p.randomBytes(32), nonce: s.nonce, ciphertext: s.box))
+    }
+
+    func testOpenRejectsWrongNonce() throws {
+        let s = try sealed(Data("geheim".utf8))
+        XCTAssertThrowsError(try p.open(key: s.key, nonce: p.randomBytes(12), ciphertext: s.box))
+    }
+
+    func testOpenRejectsTooShortFrame() throws {
+        XCTAssertThrowsError(try p.open(key: p.randomBytes(32), nonce: p.randomBytes(12), ciphertext: Data([1, 2, 3])))
     }
 
     func testEmptyPlaintext() throws {
