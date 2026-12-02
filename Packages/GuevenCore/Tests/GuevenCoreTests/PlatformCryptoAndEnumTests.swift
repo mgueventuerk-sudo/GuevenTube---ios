@@ -35,7 +35,7 @@ final class EnumTableTests: XCTestCase {
     }
 }
 
-final class Pbkdf2Tests: XCTestCase {
+final class Pbkdf2ExtraTests: XCTestCase {
     // RFC-7914-Testwerte für PBKDF2-HMAC-SHA256 ("password"/"salt").
     private let pw = Array("password".utf8), salt = Array("salt".utf8)
     private func hex(_ b: [UInt8]) -> String { b.map { String(format: "%02x", $0) }.joined() }
