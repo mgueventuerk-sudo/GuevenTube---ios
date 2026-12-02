@@ -21,6 +21,17 @@ final class PlaybackSourcePlannerTests: XCTestCase {
         return p
     }
 
+    func testVolumeOnlyAttenuatesNeverBoosts() {
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: nil, enabled: true), 1)
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: 6, enabled: false), 1, "ausgeschaltet")
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: -5, enabled: true), 1, "leise Titel werden nicht angehoben")
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: 0, enabled: true), 1)
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: 6.0206, enabled: true), 0.5, accuracy: 0.001, "6 dB lauter = halbe Amplitude")
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: 200, enabled: true), 0.01, accuracy: 0.0001, "Untergrenze")
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: .nan, enabled: true), 1)
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: .infinity, enabled: true), 1)
+    }
+
     func testLoudnessReachesEveryPlanKind() throws {
         let p = playback(adaptive: [v(2, 1080), aac(9, 128)], muxed: [v(18, 360)], hls: "https://x/hls", loudness: 4.5)
         XCTAssertEqual(try PlaybackSourcePlanner.plan(p).loudnessDb, 4.5, "Bild+Ton")

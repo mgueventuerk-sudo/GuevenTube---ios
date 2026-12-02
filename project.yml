@@ -112,12 +112,23 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: de.gueventube.tv
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "3"
+  GuevenTubeTVTests:
+    type: bundle.unit-test
+    platform: tvOS
+    sources: [GuevenTubeTVTests]
+    dependencies: [{target: GuevenTubeTV}]
   GuevenTubeTVUITests:
     type: bundle.ui-testing
     platform: tvOS
     sources: [GuevenTubeTVUITests]
     dependencies: [{target: GuevenTubeTV}]
 schemes:
+  GuevenTube:
+    build: { targets: { GuevenTube: all } }
+    test: { targets: [GuevenTubeTests] }
+  GuevenTubeTV:
+    build: { targets: { GuevenTubeTV: all } }
+    test: { targets: [GuevenTubeTVTests] }
   GuevenTubeUI:
     build: { targets: { GuevenTube: all, GuevenTubeUITests: [test] } }
     test: { targets: [GuevenTubeUITests] }

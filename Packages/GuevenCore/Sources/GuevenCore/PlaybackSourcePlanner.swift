@@ -56,6 +56,12 @@ public enum PlaybackSourcePlanner {
         return p
     }
 
+    /// Lautstärke (0,01…1) aus `loudnessDb`: nur absenken (laute Titel), nie anheben, damit nichts clippt.
+    public static func volume(loudnessDb: Double?, enabled: Bool) -> Float {
+        guard enabled, let db = loudnessDb, db.isFinite, db > 0 else { return 1 }
+        return Float(max(0.01, pow(10.0, -db / 20)))
+    }
+
     /// Alle weiteren Stufen (je Höhe eine, höchste zuerst, höchstens 6): getrennt mit AAC-Ton oder muxed H.264.
     static func alternatives(_ playback: ResolvedPlayback, excluding primary: PlaybackSource) -> [PlaybackAlternative] {
         let adaptive = playback.adaptiveFormats.filter { hasUrl($0) }

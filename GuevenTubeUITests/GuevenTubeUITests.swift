@@ -72,6 +72,54 @@ final class GuevenTubeUITests: XCTestCase {
         snap("musik-voll")
     }
 
+    func testLibraryTabAndAccountSheetOpen() {
+        let app = launch(["-tab", "2"])
+        XCTAssertTrue(app.tabBars.buttons["Mediathek"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.tabBars.buttons["Mediathek"].isSelected); snap("mediathek")
+        app.tabBars.buttons["Start"].tap()
+        let account = app.buttons["Konto und Einstellungen"]
+        XCTAssertTrue(account.waitForExistence(timeout: 10), "Konto-Knopf fehlt")
+        account.tap()
+        XCTAssertTrue(app.buttons["Fertig"].waitForExistence(timeout: 10), "Konto-Fenster öffnet nicht"); snap("konto")
+        app.buttons["Fertig"].tap()
+        XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 10))
+    }
+
+    func testRotationKeepsTabsUsable() {
+        let app = launch(["-tab", "0"])
+        XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 20))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.tabBars.buttons["Suche"].waitForExistence(timeout: 10), "Querformat: Tab-Leiste fehlt"); snap("quer")
+        app.tabBars.buttons["Suche"].tap(); XCTAssertTrue(app.tabBars.buttons["Suche"].isSelected)
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 10))
+    }
+
+    func testLargestDynamicTypeStillShowsTabsAndModeSwitch() throws {
+        let app = launch(["-tab", "0", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.segmentedControls.buttons["Musik"].exists, "Modus-Umschalter verschwindet bei größter Schrift")
+        snap("dynamic-type-xxxl")
+        try app.performAccessibilityAudit(for: [.hitRegion, .textClipped])
+    }
+
+    func testLightAndDarkAppearance() {
+        let app = launch(["-tab", "0"])
+        XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 20))
+        XCUIDevice.shared.appearance = .light; snap("hell")
+        XCTAssertTrue(app.tabBars.buttons["Start"].exists)
+        XCUIDevice.shared.appearance = .dark; snap("dunkel")
+        XCTAssertTrue(app.tabBars.buttons["Start"].exists)
+    }
+
+    func testBackgroundAndForegroundKeepsApp() {
+        let app = launch(["-tab", "1"])
+        XCTAssertTrue(app.tabBars.buttons["Suche"].waitForExistence(timeout: 20))
+        XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 3)
+        app.activate()
+        XCTAssertTrue(app.tabBars.buttons["Suche"].waitForExistence(timeout: 10), "App kommt nach Hintergrund nicht zurück")
+    }
+
     func testAccessibilityAuditStartAndSearch() throws {
         let app = launch(["-tab", "0"])
         XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 20))

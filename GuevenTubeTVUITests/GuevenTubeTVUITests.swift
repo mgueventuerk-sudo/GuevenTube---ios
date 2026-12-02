@@ -59,6 +59,26 @@ final class GuevenTubeTVUITests: XCTestCase {
         XCTAssertTrue(any, "Suche zeigt keine Ergebnisse")
     }
 
+    func testAccountTabShowsSettings() {
+        let app = launch(["-tab", "0", "-appMode", "video"])
+        XCTAssertTrue(app.buttons["Konto"].waitForExistence(timeout: 30))
+        press(.right, 3)
+        XCTAssertTrue(app.buttons["Konto"].hasFocus, "Fokus erreicht Konto nicht")
+        XCTAssertTrue(app.staticTexts["Kindermodus"].waitForExistence(timeout: 10), "Konto-Seite zeigt Einstellungen nicht")
+        snap("tv-konto")
+    }
+
+    func testWorldSwitchChangesStartContent() {
+        let app = launch(["-tab", "0", "-appMode", "video"])
+        XCTAssertTrue(app.buttons["Musik"].waitForExistence(timeout: 30))
+        snap("tv-vorher")
+        press(.up, 2); press(.right); press(.select)
+        XCTAssertTrue(app.buttons["Musik"].isSelected)
+        Thread.sleep(forTimeInterval: 5); snap("tv-nachher")
+        press(.left); press(.select)
+        XCTAssertTrue(app.buttons["Video"].isSelected, "Zurück zur Video-Welt klappt nicht")
+    }
+
     func testMusicHomeLoads() {
         let app = launch(["-tab", "0", "-appMode", "music"])
         XCTAssertTrue(app.buttons["Musik"].waitForExistence(timeout: 30))

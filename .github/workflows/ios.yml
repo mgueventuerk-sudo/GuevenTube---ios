@@ -156,6 +156,8 @@ jobs:
           UDID=$(xcrun simctl list devices available | grep 'Apple TV' | grep -m1 -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           xcrun simctl bootstatus "$UDID" -b
+      - name: tvOS-Unit-Tests
+        run: xcodebuild test -project GuevenTube.xcodeproj -scheme GuevenTubeTV -destination "id=${{ steps.sim.outputs.udid }}" -resultBundlePath build/tvunit.xcresult CODE_SIGNING_ALLOWED=NO
       - name: Oberflächentests
         run: xcodebuild test -project GuevenTube.xcodeproj -scheme GuevenTubeTVUI -destination "id=${{ steps.sim.outputs.udid }}" -resultBundlePath build/ui-tvos.xcresult CODE_SIGNING_ALLOWED=NO
       - name: Bildschirmfotos aus dem Ergebnis holen
@@ -178,3 +180,37 @@ jobs:
         run: sh scripts/inject-secrets.sh
       - run: swift test --package-path Packages/GuevenCore --sanitize=thread
       - run: swift test --package-path Packages/GuevenCore --sanitize=address
+  coverage:
+    # Messbare Abdeckung: Zeilenabdeckung je Datei (GuevenCore und App) im Job-Zusammenfassungsfenster.
+    runs-on: macos-15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kennungen einsetzen (Repository-Secrets)
+        env:
+          YT_TV_CLIENT_ID: ${{ secrets.YT_TV_CLIENT_ID }}
+          YT_TV_CLIENT_SECRET: ${{ secrets.YT_TV_CLIENT_SECRET }}
+          YT_WEB_API_KEY: ${{ secrets.YT_WEB_API_KEY }}
+        run: sh scripts/inject-secrets.sh
+      - name: GuevenCore-Abdeckung
+        run: |
+          swift test --package-path Packages/GuevenCore --enable-code-coverage
+          J=$(swift test --package-path Packages/GuevenCore --show-codecov-path)
+          python3 - "$J" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))["data"][0]
+          rows = sorted(((f["summary"]["lines"]["percent"], f["summary"]["lines"]["count"], f["filename"].split("/Sources/")[-1]) for f in d["files"] if "/Sources/" in f["filename"]))
+          t = d["totals"]["lines"]
+          print(f"## GuevenCore: {t['percent']:.1f} % Zeilen ({t['covered']}/{t['count']})\n\n| % | Zeilen | Datei |\n|---|---|---|")
+          for p, c, n in rows: print(f"| {p:.0f} | {c} | {n} |")
+          PY
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: App-Abdeckung (Unit-Tests im iPhone-Simulator)
+        run: |
+          UDID=$(xcrun simctl list devices available iPhone | grep -m1 -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
+          xcodebuild test -project GuevenTube.xcodeproj -scheme GuevenTube -destination "id=$UDID" -enableCodeCoverage YES -resultBundlePath build/app.xcresult CODE_SIGNING_ALLOWED=NO
+          { echo "## App (GuevenTube.app)"; echo '```'; xcrun xccov view --report --files-for-target GuevenTube.app build/app.xcresult | head -80; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: GuevenTube-coverage, path: build/app.xcresult, if-no-files-found: ignore }

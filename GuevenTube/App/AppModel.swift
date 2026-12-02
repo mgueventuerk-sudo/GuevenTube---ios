@@ -130,8 +130,7 @@ final class AppModel: ObservableObject {
                 try Task.checkCancellation()
                 player.setRate(settings.defaultPlaybackSpeed)
                 // Lautstärke angleichen: nur absenken (laute Titel), nie anheben, damit nichts clippt.
-                player.player.volume = settings.loudnessNormalization
-                    ? Float(min(1.0, pow(10.0, -max(0, plan.loudnessDb ?? 0) / 20))) : 1
+                player.player.volume = PlaybackSourcePlanner.volume(loudnessDb: plan.loudnessDb, enabled: settings.loudnessNormalization)
                 player.play(plan, startAtMs: resume, info: .init(title: item.title, artist: item.channelName ?? "",
                                               artworkUrl: URL(string: item.thumbnailUrl)), resolveNote: resolveNote, resolveMs: resolveMs)
             } catch is CancellationError {
