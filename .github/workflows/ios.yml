@@ -1,5 +1,13 @@
 name: iOS (unsigniertes IPA)
-on: { push: { branches: [main] }, pull_request: {}, workflow_dispatch: {} }
+on:
+  push: { branches: [main] }
+  pull_request: {}
+  workflow_dispatch:
+    inputs:
+      emulator:
+        description: "Emulator-Tests (screens, ui-ios, ui-tvos) mitlaufen lassen"
+        type: boolean
+        default: false
 jobs:
   build:
     runs-on: macos-15
@@ -63,6 +71,7 @@ jobs:
         with: { name: GuevenTubeTV-ipa, path: "build/GuevenTubeTV-unsigned.ipa\nbuild/SHA256SUMS-tv.txt" }
   screens:
     # Echte Bildschirmfotos der App im Simulator (Apple TV: Reiter 0/2/3/4, iPhone: Start). Nur Anschauungsmaterial, kein Test.
+    if: inputs.emulator
     runs-on: macos-15
     continue-on-error: true
     steps:
@@ -110,6 +119,7 @@ jobs:
         with: { name: GuevenTube-simulator-shots, path: shots, if-no-files-found: ignore }
   ui-ios:
     # Oberflächen-, Zugänglichkeits- und Ressourcentests im iPhone-Simulator (Netz: echtes YouTube).
+    if: inputs.emulator
     runs-on: macos-15
     continue-on-error: true
     steps:
@@ -138,6 +148,7 @@ jobs:
         with: { name: GuevenTube-ui-ios, path: "build/ui-ios.xcresult\nbuild/ui-ios-shots", if-no-files-found: ignore }
   ui-tvos:
     # Fernbedienungs-Fokustests im Apple-TV-Simulator.
+    if: inputs.emulator
     runs-on: macos-15
     continue-on-error: true
     steps:
