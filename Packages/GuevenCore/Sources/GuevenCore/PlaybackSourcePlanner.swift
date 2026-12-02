@@ -39,6 +39,8 @@ public struct PlaybackPlan: Equatable, Sendable {
     public var extraHeaders: [String: String] = [:]
     /// Schlechtere Stufen als Notweg: manche Stufen lehnt der Videoserver ab, andere nicht.
     public var ladder: [PlaybackAlternative] = []
+    /// `loudnessDb` aus den YouTube-Metadaten (positiv = lauter als die Referenz), für die Lautstärke-Angleichung.
+    public var loudnessDb: Double? = nil
 }
 
 public struct PlaybackPlanError: Error, Equatable, Sendable { public let message: String; public init(_ m: String) { message = m } }
@@ -52,6 +54,12 @@ public enum PlaybackSourcePlanner {
         var p = try basePlan(playback, maxHeight: maxHeight, audioOnly: audioOnly)
         if !audioOnly && !p.isLive { p.ladder = alternatives(playback, excluding: p.source) }
         return p
+    }
+
+    /// Lautstärke (0,01…1) aus `loudnessDb`: nur absenken (laute Titel), nie anheben, damit nichts clippt.
+    public static func volume(loudnessDb: Double?, enabled: Bool) -> Float {
+        guard enabled, let db = loudnessDb, db.isFinite, db > 0 else { return 1 }
+        return Float(max(0.01, pow(10.0, -db / 20)))
     }
 
     /// Alle weiteren Stufen (je Höhe eine, höchste zuerst, höchstens 6): getrennt mit AAC-Ton oder muxed H.264.
@@ -81,6 +89,7 @@ public enum PlaybackSourcePlanner {
         func make(_ source: PlaybackSource, _ label: String) -> PlaybackPlan {
             var plan = PlaybackPlan(source: source, qualityLabel: label, userAgent: playback.userAgent, throttled: playback.throttlingUnsolved, isLive: live)
             plan.clientLabel = playback.clientLabel
+            plan.loudnessDb = data.loudnessDb
             if case .hls = source {} else if !hls.isEmpty { plan.hlsFallbackUrl = hls }
             return plan
         }

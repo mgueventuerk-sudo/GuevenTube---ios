@@ -12,13 +12,40 @@ final class PlaybackSourcePlannerTests: XCTestCase {
     private func vp9(_ itag: Int, _ h: Int) -> StreamFormat { fmt(itag, "video/webm; codecs=\"vp9\"", h: h) }
     private func aac(_ itag: Int, _ br: Int64) -> StreamFormat { fmt(itag, "audio/mp4; codecs=\"mp4a.40.2\"", br: br) }
     private func opus(_ itag: Int, _ br: Int64) -> StreamFormat { fmt(itag, "audio/webm; codecs=\"opus\"", br: br) }
-    private func playback(adaptive: [StreamFormat] = [], muxed: [StreamFormat] = [], hls: String? = nil, live: Bool = false, throttled: Bool = false) -> ResolvedPlayback {
+    private func playback(adaptive: [StreamFormat] = [], muxed: [StreamFormat] = [], hls: String? = nil, live: Bool = false, throttled: Bool = false, loudness: Double? = nil) -> ResolvedPlayback {
         let details = VideoDetails(videoId: "v", title: "T", author: "A", channelId: nil, lengthSeconds: 10, viewCount: nil, shortDescription: "", isLive: live, thumbnailUrl: "")
         let d = PlayerData(playability: Playability(status: "OK", reason: nil), details: details, adaptiveFormats: adaptive, muxedFormats: muxed, hlsManifestUrl: hls,
-                           expiresInSeconds: nil, captions: [], loudnessDb: nil, storyboardSpec: nil, serverAbrStreamingUrl: nil, ustreamerConfig: nil)
+                           expiresInSeconds: nil, captions: [], loudnessDb: loudness, storyboardSpec: nil, serverAbrStreamingUrl: nil, ustreamerConfig: nil)
         var p = ResolvedPlayback(videoId: "v", playerData: d, adaptiveFormats: adaptive, muxedFormats: muxed, resolvedAtMs: 0, expiresAtMs: 1, clientLabel: "t", userAgent: "UA/1", attempts: [])
         p.throttlingUnsolved = throttled
         return p
+    }
+
+    func testVolumeOnlyAttenuatesNeverBoosts() {
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: nil, enabled: true), 1)
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: 6, enabled: false), 1, "ausgeschaltet")
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: -5, enabled: true), 1, "leise Titel werden nicht angehoben")
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: 0, enabled: true), 1)
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: 6.0206, enabled: true), 0.5, accuracy: 0.001, "6 dB lauter = halbe Amplitude")
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: 200, enabled: true), 0.01, accuracy: 0.0001, "Untergrenze")
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: .nan, enabled: true), 1)
+        XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: .infinity, enabled: true), 1)
+    }
+
+    func testLoudnessReachesEveryPlanKind() throws {
+        let p = playback(adaptive: [v(2, 1080), aac(9, 128)], muxed: [v(18, 360)], hls: "https://x/hls", loudness: 4.5)
+        XCTAssertEqual(try PlaybackSourcePlanner.plan(p).loudnessDb, 4.5, "Bild+Ton")
+        XCTAssertEqual(try PlaybackSourcePlanner.plan(p, audioOnly: true).loudnessDb, 4.5, "nur Ton")
+        XCTAssertNil(try PlaybackSourcePlanner.plan(playback(adaptive: [aac(9, 128)], muxed: [v(18, 360)])).loudnessDb)
+    }
+
+    func testAudioOnlyNeverPicksVideoWhenAacExists() throws {
+        let plan = try PlaybackSourcePlanner.plan(playback(adaptive: [v(2, 1080), aac(9, 128), opus(10, 160)], muxed: [v(18, 360)]), audioOnly: true)
+        XCTAssertEqual(plan.source, .audioOnly(url: "https://x/9"))
+    }
+
+    func testAudioOnlyWithoutAacFailsLoudlyInsteadOfPlayingOpus() {
+        XCTAssertThrowsError(try PlaybackSourcePlanner.plan(playback(adaptive: [opus(10, 160)]), audioOnly: true))
     }
 
     func testHigherAdaptiveBeatsMuxedAndUsesBestAac() throws {

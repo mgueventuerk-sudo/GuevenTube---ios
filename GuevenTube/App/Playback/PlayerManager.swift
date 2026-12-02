@@ -300,6 +300,8 @@ final class PlayerManager: ObservableObject {
         itemObservers.removeAll()
         plan = nil; info = nil; state = .idle; positionMs = 0; durationMs = 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        // Andere Apps dürfen wieder laut werden (schlägt fehl, solange noch Ton läuft: dann egal).
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     // MARK: Item-Bau

@@ -21,10 +21,15 @@ struct TVTopBars: View {
             HStack(spacing: 20) {
                 worldChip("Video", tag: "video", icon: "play.rectangle.fill")
                 worldChip("Musik", tag: "music", icon: "music.note")
-            }.focusSection()
+            }.frame(maxWidth: .infinity).focusSection()
             HStack(spacing: 20) {
                 ForEach(tabs, id: \.id) { t in tabChip(t.id, t.title, t.icon) }
-            }.focusSection()
+            }
+            .frame(maxWidth: .infinity)
+            // Läuft etwas im Hintergrund, sitzt der Mini-Player rechts in der Reiterzeile: ein Hoch-Druck aus dem Inhalt,
+            // dann nach rechts. Unten musste man dafür durch die ganze Liste.
+            .overlay(alignment: .trailing) { TVMiniPlayer().padding(.trailing, 60) }
+            .focusSection()
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 24).padding(.bottom, 8)
@@ -76,8 +81,14 @@ struct TVRootView: View {
     @AppStorage(TVWorld.key) private var world = "video"
 
     @FocusState private var topFocus: TVTopFocus?
+    @ObservedObject private var navDepth = TVNavDepth.shared
     /// Bereits geöffnete Reiter bleiben im Speicher (Suche, Mediathek behalten ihren Zustand wie bei `TabView`).
     @State private var visited: Set<Int> = [UserDefaults.standard.integer(forKey: "tab")]
+
+    private var exitAction: (() -> Void)? {
+        if navDepth.count > 0 || (topFocus != nil && tab == 0) { return nil }
+        return { if topFocus == nil { topFocus = .tab(tab) } else { tab = 0; topFocus = .tab(0) } }
+    }
 
     @ViewBuilder private func page(_ id: Int) -> some View {
         switch id {
@@ -126,27 +137,30 @@ struct TVRootView: View {
         }
         .overlay { TVKidsLock().environmentObject(kids) }
         .task { kids.start(player: app.player); await kids.refreshPin() }
-        .overlay(alignment: .bottom) { TVMiniPlayer().environmentObject(app).environmentObject(music) }
+        // Menü-Taste von innen nach außen: Unterseiten schließt das System, danach Fokus in die obere Leiste, dann Start;
+        // erst auf Start mit Fokus in der Leiste beendet das System die App (kein Handler = Standardverhalten).
+        .onExitCommand(perform: exitAction)
+        // Play/Pause der Fernbedienung steuert die Hintergrundwiedergabe von überall, ohne die Leiste anzuwählen.
+        .onPlayPauseCommand { if app.current != nil, !app.showPlayer { app.player.toggle() } }
     }
 }
 
-/// Läuft Musik im Hintergrund (Player geschlossen), zeigt eine schmale Leiste den Titel; Select öffnet den Player.
+/// Läuft Wiedergabe im Hintergrund (Player geschlossen), zeigt ein kompaktes Feld den Titel; Select öffnet den Player.
 struct TVMiniPlayer: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var music: MusicModel
     var body: some View {
         if let v = app.current, !app.showPlayer {
             Button { app.showPlayer = true } label: {
-                HStack(spacing: 16) {
+                HStack(spacing: 12) {
                     Image(systemName: "waveform").foregroundStyle(GT.accent)
-                    Text(music.queue.current?.title ?? v.title).font(.callout.weight(.semibold)).lineLimit(1)
-                    Text(music.queue.current?.artists ?? v.channelName ?? "").font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                    Spacer()
-                    Text("Player öffnen").font(.subheadline).foregroundStyle(.secondary)
+                    Text(music.queue.current?.title ?? v.title).font(.system(size: 26, weight: .semibold)).lineLimit(1)
                 }
-                .padding(.horizontal, 24).padding(.vertical, 10)
+                .padding(.horizontal, 20).padding(.vertical, 6)
+                .frame(maxWidth: 380)
             }
-            .buttonStyle(TVRowStyle()).padding(.horizontal, 80).padding(.bottom, 12)
+            .buttonStyle(TVRowStyle())
+            .accessibilityLabel("Player öffnen")
         }
     }
 }

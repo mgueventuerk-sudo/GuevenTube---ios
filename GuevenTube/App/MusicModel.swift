@@ -53,6 +53,8 @@ final class MusicModel: ObservableObject {
     private var currentObserver: AnyCancellable?
     private var playingObserver: AnyCancellable?
     private var consecutiveSkips = 0
+    private var positionObserver: AnyCancellable?
+    private var prefetchedFor: String?
 
     init(app: AppModel) {
         self.app = app
@@ -78,6 +80,14 @@ final class MusicModel: ObservableObject {
         }
         endObserver = app.player.$state.removeDuplicates().sink { [weak self] state in
             if state == .ended { self?.trackEnded() }
+        }
+        // Nur der nächste Titel, ca. 20 s vor Ende: URL vorab auflösen (kein Puffern, kein ganzes Playlist-Vorabladen).
+        positionObserver = app.player.$positionMs.sink { [weak self] ms in
+            guard let self, let cur = self.queue.current, self.app.current?.videoId == cur.videoId,
+                  self.app.player.durationMs > 0, self.app.player.durationMs - ms < 20_000,
+                  let next = self.queue.upcoming.first, self.prefetchedFor != next.videoId else { return }
+            self.prefetchedFor = next.videoId
+            Task { _ = await self.app.env.resolver.prefetch(next.videoId) }
         }
     }
 
@@ -181,6 +191,72 @@ final class MusicModel: ObservableObject {
         try await app.env.innerTube.music(endpoint, withAccount: false, payload: payload)
     }
 
+    // MARK: Lieblingssongs von YouTube Music („Gefällt mir“-Playlist `VLLM`, braucht das angemeldete Konto)
+
+    enum LikedState: Equatable { case idle, loading, loaded, signedOut, failed(String) }
+    @Published private(set) var liked: [MusicSong] = []
+    @Published private(set) var likedState: LikedState = .idle
+    private final class AcceptedFlag: @unchecked Sendable { var value = false }
+
+    /// Erst YouTube Music (`WEB_REMIX`); lehnt es den Token ab oder liefert nichts, dieselbe Playlist über den TV-Client,
+    /// mit dem auch Verlauf und Abos funktionieren.
+    func loadLiked() async {
+        guard likedState != .loading else { return }
+        likedState = .loading
+        let service = app.env.innerTube
+        guard await service.hasAccount() else { likedState = .signedOut; return }
+        var note: String?
+        do {
+            if let songs = try await likedFromMusic(service), !songs.isEmpty { liked = songs; likedState = .loaded; return }
+        } catch { note = GTError.text(error) }
+        do {
+            liked = try await likedFromYouTube(service)
+            likedState = liked.isEmpty ? (note.map { .failed($0) } ?? .loaded) : .loaded
+        } catch { likedState = .failed(GTError.text(error)) }
+    }
+
+    /// `nil`: YouTube Music hat den Token abgelehnt (anonyme Antwort wäre eine leere Seite).
+    private func likedFromMusic(_ service: InnerTubeService) async throws -> [MusicSong]? {
+        let accepted = AcceptedFlag()
+        func call(_ payload: [(String, JSON)]) async throws -> JSON {
+            try await service.music("browse", withAccount: true, accountAccepted: { accepted.value = $0 }, payload: payload)
+        }
+        let first = try await call([("browseId", .string("VLLM"))])
+        guard accepted.value else { return nil }
+        var songs = MusicParser.parseDetail(first).tracks
+        var token = MusicParser.parseSections(first).continuation
+        var pages = 0
+        while let t = token, pages < 20 {
+            pages += 1
+            let page = MusicParser.parseSections(try await call([("continuation", .string(t))]))
+            songs += page.sections.flatMap(\.items).compactMap { if case .song(let s) = $0 { return s } else { return nil } }
+            token = page.continuation == t ? nil : page.continuation
+        }
+        return Self.unique(songs)
+    }
+
+    private func likedFromYouTube(_ service: InnerTubeService) async throws -> [MusicSong] {
+        var songs: [MusicSong] = []
+        var token: String?
+        var json = try await service.browse(browseId: "VLLM")
+        for _ in 0..<20 {
+            let page = InnerTubeParser.parseFeed(json, defaultShelfTitle: "Lieblingssongs")
+            songs += page.shelves.flatMap(\.items).map {
+                MusicSong(videoId: $0.videoId, title: $0.title, artists: $0.channelName, album: nil,
+                          thumbnailUrl: $0.thumbnailUrl, durationSeconds: $0.durationSeconds)
+            }
+            guard let t = page.continuation, t != token else { break }
+            token = t
+            json = try await service.browse(browseId: nil, continuation: t)
+        }
+        return Self.unique(songs)
+    }
+
+    private static func unique(_ songs: [MusicSong]) -> [MusicSong] {
+        var seen = Set<String>()
+        return songs.filter { !$0.videoId.isEmpty && seen.insert($0.videoId).inserted }
+    }
+
     // MARK: Warteschlange
 
     func play(_ songs: [MusicSong], index: Int = 0) {
@@ -252,7 +328,8 @@ final class MusicModel: ObservableObject {
     private func start(_ song: MusicSong) {
         let item = Self.video(song)
         Task { [library] in await library.recordMusicPlay(item) } // Musik-Verlauf („Zuletzt gehört“)
-        app.play(item, audioOnly: true, showPlayer: false)
+        // showPlayer unverändert lassen: sonst schließt jeder Titelwechsel den offenen Now-Playing-Bildschirm (tvOS).
+        app.play(item, audioOnly: true, showPlayer: app.showPlayer)
     }
 
     /// Radio-Nachschub (`next` mit `RDAMVM<id>`, wie Android).

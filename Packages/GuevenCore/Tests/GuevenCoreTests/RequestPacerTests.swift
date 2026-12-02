@@ -25,3 +25,18 @@ final class RequestPacerTests: XCTestCase {
         XCTAssertEqual(c.slept, [1_500])
     }
 }
+
+extension RequestPacerTests {
+    /// Standard-Uhr, -Schlaf und -Zufall (ohne Einspritzung) – kurze Abstände, damit der Test schnell bleibt.
+    func testDefaultClockSleepAndRandom() async {
+        let p = RequestPacer(minGapMs: 60, jitterMs: 20)
+        let start = Date()
+        await p.wait(); await p.wait()
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 0.05)
+    }
+
+    func testZeroJitterAndNegativeSleepAreSafe() async {
+        let p = RequestPacer(minGapMs: 0, jitterMs: 0)
+        await p.wait(); await p.wait()
+    }
+}

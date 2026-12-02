@@ -31,7 +31,7 @@ struct TVCardStyle: ButtonStyle {
         init(pressed: Bool, @ViewBuilder content: () -> Content) { self.pressed = pressed; self.content = content() }
         var body: some View {
             content
-                .scaleEffect(pressed ? 1.02 : (focused ? 1.09 : 1))
+                .scaleEffect(pressed ? 1.02 : (focused ? 1.08 : 1))
                 .zIndex(focused ? 1 : 0)
                 .animation(TVStyle.spring, value: focused)
         }
@@ -66,11 +66,16 @@ struct TVThumb: View {
     @Environment(\.isFocused) private var focused
 
     var body: some View {
-        AsyncImage(url: URL(string: url ?? "")) { phase in
-            if case .success(let image) = phase { image.resizable().aspectRatio(contentMode: .fill) }
-            else { LinearGradient(colors: [Color.white.opacity(0.10), Color.white.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing) }
-        }
-        .aspectRatio(aspect, contentMode: .fit)
+        // Größe bestimmt allein die leere Fläche; das Bild liegt nur als Overlay darüber. Sonst bläht ein großes Cover
+        // (fill) die Ansicht über ihren Rahmen auf und überdeckt den Text daneben.
+        Color.clear
+            .aspectRatio(aspect, contentMode: .fit)
+            .overlay {
+                AsyncImage(url: URL(string: url ?? "")) { phase in
+                    if case .success(let image) = phase { image.resizable().aspectRatio(contentMode: .fill) }
+                    else { LinearGradient(colors: [Color.white.opacity(0.10), Color.white.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing) }
+                }
+            }
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GT.accent, lineWidth: focused ? 4 : 0))
         .shadow(color: focused ? GT.accent.opacity(0.45) : .black.opacity(0.35), radius: focused ? 30 : 10, y: focused ? 14 : 6)
@@ -99,8 +104,21 @@ struct TVIconStyle: ButtonStyle {
                 .frame(minWidth: 60, minHeight: 60)
                 .background(Circle().fill(focused ? Color.white.opacity(0.18) : TVStyle.glass))
                 .overlay(Circle().strokeBorder(GT.accent, lineWidth: focused ? 4 : 0))
-                .scaleEffect(pressed ? 1.0 : (focused ? 1.12 : 1))
+                .scaleEffect(pressed ? 1.0 : (focused ? 1.08 : 1))
                 .animation(TVStyle.spring, value: focused)
         }
+    }
+}
+
+/// Zählt geöffnete Unterseiten (Detail, Playlist). Menü-Taste: erst diese schließen (macht das System), dann erst Start/App.
+@MainActor final class TVNavDepth: ObservableObject {
+    static let shared = TVNavDepth()
+    @Published var count = 0
+}
+
+extension View {
+    /// Als Unterseite markieren, damit das Root-Menü nicht dazwischenfunkt, solange sie offen ist.
+    func tvSubpage() -> some View {
+        onAppear { TVNavDepth.shared.count += 1 }.onDisappear { TVNavDepth.shared.count = max(0, TVNavDepth.shared.count - 1) }
     }
 }
