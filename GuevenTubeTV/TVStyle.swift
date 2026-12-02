@@ -31,7 +31,7 @@ struct TVCardStyle: ButtonStyle {
         init(pressed: Bool, @ViewBuilder content: () -> Content) { self.pressed = pressed; self.content = content() }
         var body: some View {
             content
-                .scaleEffect(pressed ? 1.02 : (focused ? 1.09 : 1))
+                .scaleEffect(pressed ? 1.02 : (focused ? 1.08 : 1))
                 .zIndex(focused ? 1 : 0)
                 .animation(TVStyle.spring, value: focused)
         }
@@ -99,7 +99,7 @@ struct TVIconStyle: ButtonStyle {
                 .frame(minWidth: 60, minHeight: 60)
                 .background(Circle().fill(focused ? Color.white.opacity(0.18) : TVStyle.glass))
                 .overlay(Circle().strokeBorder(GT.accent, lineWidth: focused ? 4 : 0))
-                .scaleEffect(pressed ? 1.0 : (focused ? 1.12 : 1))
+                .scaleEffect(pressed ? 1.0 : (focused ? 1.08 : 1))
                 .animation(TVStyle.spring, value: focused)
         }
     }

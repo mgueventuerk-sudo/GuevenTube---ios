@@ -1,4 +1,5 @@
 import SwiftUI
+import AVKit
 import GuevenCore
 
 struct MusicView: View {
@@ -166,7 +167,7 @@ private struct VideoMiniBar: View {
                 }.buttonStyle(.plain).accessibilityLabel("Player öffnen")
                 Button { player.toggle() } label: { PlayPauseIcon(state: player.state).font(.title2).frame(width: 44, height: 44) }
                     .accessibilityLabel(player.state == .playing ? "Pause" : "Abspielen")
-                Button { app.closePlayer() } label: { Image(systemName: "xmark").frame(width: 40, height: 44) }
+                Button { app.closePlayer() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
                     .accessibilityLabel("Wiedergabe beenden")
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
@@ -216,20 +217,20 @@ private struct MiniPlayerBar: View {
     }
 
     private func control(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).frame(width: 40, height: 44) }.accessibilityLabel(label)
+        Button(action: action) { Image(systemName: icon).frame(width: 44, height: 44) }.accessibilityLabel(label)
     }
 }
 
 /// Großer Player: Cover, Titel, Fortschritt, Steuerung, Zufall und Wiederholen.
 struct NowPlayingView: View {
-    @ObservedObject var player: PlayerManager
+    // Kein @ObservedObject: Position/Zustand ändern sich mehrmals pro Sekunde; nur die Blatt-Views unten beobachten den Player.
+    let player: PlayerManager
     @EnvironmentObject var music: MusicModel
     @Environment(\.dismiss) private var dismiss
-    @State private var scrubbing: Double?
     @State private var showQueue = false
     @StateObject private var downloads = DownloadsModel()
 
-    init(player: PlayerManager) { self._player = ObservedObject(wrappedValue: player) }
+    init(player: PlayerManager) { self.player = player }
 
     var body: some View {
         // Alle Größen kommen aus der echten Sheet-Breite. Ohne feste Breite machten Cover (scaledToFill, Pixelgröße)
@@ -254,7 +255,7 @@ struct NowPlayingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel("Schließen")
             if let song = music.queue.current {
                 let side = min(w, 340)
-                AsyncImage(url: URL(string: song.thumbnailUrl ?? "")) { $0.resizable().scaledToFill() } placeholder: { GT.surface }
+                AsyncImage(url: URL(string: MusicCover.hiRes(song.thumbnailUrl) ?? "")) { $0.resizable().scaledToFill() } placeholder: { GT.surface }
                     .frame(width: side, height: side).clipShape(RoundedRectangle(cornerRadius: 12))
                 HStack(spacing: 12) {
                     VStack(spacing: 4) {
@@ -272,11 +273,9 @@ struct NowPlayingView: View {
                     Menu { SongQueueActions(song: song, music: music) } label: {
                         Image(systemName: "ellipsis.circle").font(.title2).frame(width: 44, height: 44)
                     }.accessibilityLabel("Weitere Aktionen")
+                    AirPlayButton().frame(width: 44, height: 44)
                 }
-                if case .failed = player.state {
-                    Text("Der Titel lässt sich nicht abspielen. Tippe auf „Nächster Titel“ oder versuche es später erneut.")
-                        .font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
-                }
+                NowPlayingFailure(player: player)
                 progress
                 controls
                 Button { showQueue = true } label: {
@@ -309,19 +308,7 @@ struct NowPlayingView: View {
         .frame(width: w, alignment: .leading).padding(.top, 8)
     }
 
-    private var progress: some View {
-        let total = Double(max(1, player.durationMs))
-        return VStack(spacing: 2) {
-            Slider(value: Binding(get: { scrubbing ?? Double(player.positionMs) }, set: { scrubbing = $0 }), in: 0...total) { editing in
-                if !editing, let s = scrubbing { player.seek(toMs: Int64(s)); scrubbing = nil }
-            }.disabled(player.durationMs <= 0).accessibilityLabel("Position")
-            HStack {
-                Text(Self.time(scrubbing ?? Double(player.positionMs)))
-                Spacer()
-                Text(Self.time(Double(player.durationMs)))
-            }.font(.caption.monospacedDigit()).foregroundStyle(GT.secondaryText)
-        }
-    }
+    private var progress: some View { NowPlayingProgress(player: player) }
 
     private var controls: some View {
         HStack(spacing: 0) {
@@ -330,8 +317,7 @@ struct NowPlayingView: View {
             }.accessibilityLabel(music.queue.shuffle ? "Zufall aus" : "Zufall an")
             Button { music.previous() } label: { Image(systemName: "backward.fill").font(.title2).frame(maxWidth: .infinity, minHeight: 56) }
                 .accessibilityLabel("Vorheriger Titel")
-            Button { player.toggle() } label: { PlayPauseIcon(state: player.state).font(.system(size: 40)).frame(maxWidth: .infinity, minHeight: 64) }
-                .accessibilityLabel(player.state == .playing ? "Pause" : "Abspielen")
+            NowPlayingPlayButton(player: player)
             Button { music.next() } label: { Image(systemName: "forward.fill").font(.title2).frame(maxWidth: .infinity, minHeight: 56) }
                 .accessibilityLabel("Nächster Titel")
             Button { music.cycleRepeat() } label: {
@@ -345,6 +331,51 @@ struct NowPlayingView: View {
         let s = max(0, Int(ms / 1000))
         return String(format: "%d:%02d", s / 60, s % 60)
     }
+}
+
+/// Fortschrittsleiste als eigenes Blatt: nur sie zeichnet sich bei jedem Positions-Tick neu.
+private struct NowPlayingProgress: View {
+    @ObservedObject var player: PlayerManager
+    @State private var scrubbing: Double?
+    var body: some View {
+        let total = Double(max(1, player.durationMs))
+        VStack(spacing: 2) {
+            Slider(value: Binding(get: { scrubbing ?? Double(player.positionMs) }, set: { scrubbing = $0 }), in: 0...total) { editing in
+                if !editing, let s = scrubbing { player.seek(toMs: Int64(s)); scrubbing = nil }
+            }.disabled(player.durationMs <= 0).accessibilityLabel("Position")
+            HStack {
+                Text(NowPlayingView.time(scrubbing ?? Double(player.positionMs)))
+                Spacer()
+                Text(NowPlayingView.time(Double(player.durationMs)))
+            }.font(.caption.monospacedDigit()).foregroundStyle(GT.secondaryText)
+        }
+    }
+}
+
+private struct NowPlayingPlayButton: View {
+    @ObservedObject var player: PlayerManager
+    var body: some View {
+        Button { player.toggle() } label: { PlayPauseIcon(state: player.state).font(.system(size: 40)).frame(maxWidth: .infinity, minHeight: 64) }
+            .accessibilityLabel(player.state == .playing ? "Pause" : "Abspielen")
+    }
+}
+
+private struct NowPlayingFailure: View {
+    @ObservedObject var player: PlayerManager
+    var body: some View {
+        if case .failed = player.state {
+            Text("Der Titel lässt sich nicht abspielen. Tippe auf „Nächster Titel“ oder versuche es später erneut.")
+                .font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
+        }
+    }
+}
+
+/// AirPlay-Ausgabe wählen (System-Auswahl).
+struct AirPlayButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let v = AVRoutePickerView(); v.tintColor = .label; v.activeTintColor = UIColor(GT.accent); return v
+    }
+    func updateUIView(_ v: AVRoutePickerView, context: Context) {}
 }
 
 /// Warteschlange: laufender Titel, kommende Titel. Antippen springt dorthin, Wischen entfernt, „Bearbeiten“ erlaubt Umsortieren.

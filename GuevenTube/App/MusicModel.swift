@@ -53,6 +53,8 @@ final class MusicModel: ObservableObject {
     private var currentObserver: AnyCancellable?
     private var playingObserver: AnyCancellable?
     private var consecutiveSkips = 0
+    private var positionObserver: AnyCancellable?
+    private var prefetchedFor: String?
 
     init(app: AppModel) {
         self.app = app
@@ -78,6 +80,14 @@ final class MusicModel: ObservableObject {
         }
         endObserver = app.player.$state.removeDuplicates().sink { [weak self] state in
             if state == .ended { self?.trackEnded() }
+        }
+        // Nur der nächste Titel, ca. 20 s vor Ende: URL vorab auflösen (kein Puffern, kein ganzes Playlist-Vorabladen).
+        positionObserver = app.player.$positionMs.sink { [weak self] ms in
+            guard let self, let cur = self.queue.current, self.app.current?.videoId == cur.videoId,
+                  self.app.player.durationMs > 0, self.app.player.durationMs - ms < 20_000,
+                  let next = self.queue.upcoming.first, self.prefetchedFor != next.videoId else { return }
+            self.prefetchedFor = next.videoId
+            Task { _ = await self.app.env.resolver.prefetch(next.videoId) }
         }
     }
 
@@ -252,7 +262,8 @@ final class MusicModel: ObservableObject {
     private func start(_ song: MusicSong) {
         let item = Self.video(song)
         Task { [library] in await library.recordMusicPlay(item) } // Musik-Verlauf („Zuletzt gehört“)
-        app.play(item, audioOnly: true, showPlayer: false)
+        // showPlayer unverändert lassen: sonst schließt jeder Titelwechsel den offenen Now-Playing-Bildschirm (tvOS).
+        app.play(item, audioOnly: true, showPlayer: app.showPlayer)
     }
 
     /// Radio-Nachschub (`next` mit `RDAMVM<id>`, wie Android).

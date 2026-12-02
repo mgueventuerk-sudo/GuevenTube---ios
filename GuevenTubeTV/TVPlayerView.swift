@@ -84,7 +84,8 @@ final class TVSleepTimer: ObservableObject {
 }
 
 struct TVNowPlayingView: View {
-    @ObservedObject var player: PlayerManager
+    // Kein @ObservedObject: Position/Zustand ändern sich mehrmals pro Sekunde und würden sonst die ganze Ansicht (Queue) neu zeichnen.
+    let player: PlayerManager
     @EnvironmentObject var music: MusicModel
     @ObservedObject private var sleep = TVSleepTimer.shared
     @State private var showLyrics = false
@@ -95,19 +96,14 @@ struct TVNowPlayingView: View {
         let song = music.queue.current
         HStack(alignment: .top, spacing: 60) {
             VStack(spacing: 24) {
-                TVThumb(url: song?.thumbnailUrl, aspect: 1).frame(width: 560, height: 560)
+                TVThumb(url: MusicCover.hiRes(song?.thumbnailUrl), aspect: 1).frame(width: 560, height: 560)
                 Text(song?.title ?? "").font(.title2.bold()).lineLimit(2).multilineTextAlignment(.center)
                 Text(song?.artists ?? "").font(.title3).foregroundStyle(.secondary).lineLimit(1)
-                VStack(spacing: 6) {
-                    ProgressView(value: Double(player.positionMs), total: Double(max(1, player.durationMs))).tint(GT.accent)
-                    HStack {
-                        Text(Self.clock(player.positionMs)); Spacer(); Text(Self.clock(player.durationMs))
-                    }.font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
-                }.frame(width: 560)
+                TVNowProgress(player: player)
                 HStack(spacing: 14) {
                     Button { music.toggleShuffle() } label: { Image(systemName: "shuffle").foregroundStyle(music.queue.shuffle ? GT.accent : .primary) }.accessibilityLabel("Zufall")
                     Button { music.previous() } label: { Image(systemName: "backward.fill") }.accessibilityLabel("Vorheriger Titel")
-                    Button { player.toggle() } label: { Image(systemName: player.state == .playing ? "pause.fill" : "play.fill") }.accessibilityLabel(player.state == .playing ? "Pause" : "Wiedergabe")
+                    TVPlayPauseButton(player: player)
                     Button { music.next() } label: { Image(systemName: "forward.fill") }.accessibilityLabel("Nächster Titel")
                     Button { showLyrics.toggle(); if showLyrics { Task { await music.loadLyrics() } } } label: { Image(systemName: "text.quote").foregroundStyle(showLyrics ? GT.accent : .primary) }.accessibilityLabel("Songtext")
                     Menu {
@@ -123,6 +119,7 @@ struct TVNowPlayingView: View {
                 .buttonStyle(TVIconStyle())
             }
             .frame(width: 600)
+            .focusSection()
             if showLyrics {
                 ScrollView {
                     Group {
@@ -134,6 +131,7 @@ struct TVNowPlayingView: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding()
                 }
+                .focusSection()
                 .onChange(of: song?.videoId) { _, _ in Task { await music.loadLyrics() } }
             } else {
             VStack(alignment: .leading, spacing: 8) {
@@ -142,25 +140,48 @@ struct TVNowPlayingView: View {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(music.queue.upcoming.prefix(30).enumerated()), id: \.offset) { i, s in
                             Button { music.jumpToQueue(i) } label: {
-                                VStack(alignment: .leading) { Text(s.title).lineLimit(1); Text(s.artists ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                                VStack(alignment: .leading) { Text(s.title).lineLimit(1); Text(s.artists ?? "").font(.callout).foregroundStyle(.secondary).lineLimit(1) }
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
                             }.buttonStyle(TVRowStyle())
                         }
                     }.padding(10)
                 }
             }
+            .focusSection()
             }
         }
         .padding(80)
+        .background(TVAmbient(url: MusicCover.hiRes(song?.thumbnailUrl)))
         .onPlayPauseCommand { player.toggle() }
-        .onMoveCommand { d in
-            switch d {
-            case .left: music.previous()
-            case .right: music.next()
-            case .up: player.skip(byMs: 10_000)
-            case .down: player.skip(byMs: -10_000)
-            @unknown default: break
-            }
-        }
+    }
+}
+
+/// Fortschritt als eigenes Blatt: nur diese Zeile zeichnet sich 4-mal pro Sekunde neu.
+private struct TVNowProgress: View {
+    @ObservedObject var player: PlayerManager
+    var body: some View {
+        VStack(spacing: 6) {
+            ProgressView(value: Double(player.positionMs), total: Double(max(1, player.durationMs))).tint(GT.accent)
+            HStack {
+                Text(TVNowPlayingView.clock(player.positionMs)); Spacer(); Text(TVNowPlayingView.clock(player.durationMs))
+            }.font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+        }.frame(width: 560)
+    }
+}
+
+private struct TVPlayPauseButton: View {
+    @ObservedObject var player: PlayerManager
+    var body: some View {
+        Button { player.toggle() } label: { Image(systemName: player.state == .playing ? "pause.fill" : "play.fill") }
+            .accessibilityLabel(player.state == .playing ? "Pause" : "Wiedergabe")
+    }
+}
+
+/// Weichgezeichneter Album-Hintergrund. Eigene Struct: wird nur bei neuem Cover neu berechnet, nicht bei jedem Tick.
+private struct TVAmbient: View {
+    let url: String?
+    var body: some View {
+        AsyncImage(url: URL(string: url ?? "")) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
+            .blur(radius: 80).opacity(0.35).ignoresSafeArea()
     }
 }

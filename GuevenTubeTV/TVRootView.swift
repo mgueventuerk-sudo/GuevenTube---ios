@@ -126,7 +126,7 @@ struct TVRootView: View {
         }
         .overlay { TVKidsLock().environmentObject(kids) }
         .task { kids.start(player: app.player); await kids.refreshPin() }
-        .overlay(alignment: .bottom) { TVMiniPlayer().environmentObject(app).environmentObject(music) }
+        .safeAreaInset(edge: .bottom, spacing: 0) { TVMiniPlayer().environmentObject(app).environmentObject(music) }
     }
 }
 

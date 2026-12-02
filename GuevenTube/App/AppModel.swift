@@ -94,6 +94,8 @@ final class AppModel: ObservableObject {
         }
         lastAudioOnly = audioOnly
         if !isRouteRetry, current?.videoId != item.videoId { recoveredFor = nil }
+        // Anderer Titel: alten Ton nicht während der Auflösung weiterlaufen lassen (Umschalten Bild↔Ton derselben ID läuft nahtlos weiter).
+        if current?.videoId != item.videoId { player.pause() }
         current = item
         skipPlanner = nil; skipPrompt = nil; captions = []
         playbackError = nil
@@ -127,6 +129,9 @@ final class AppModel: ObservableObject {
                 // Ein neueres play() darf nicht von diesem veralteten Aufruf überschrieben werden.
                 try Task.checkCancellation()
                 player.setRate(settings.defaultPlaybackSpeed)
+                // Lautstärke angleichen: nur absenken (laute Titel), nie anheben, damit nichts clippt.
+                player.player.volume = settings.loudnessNormalization
+                    ? Float(min(1.0, pow(10.0, -max(0, plan.loudnessDb ?? 0) / 20))) : 1
                 player.play(plan, startAtMs: resume, info: .init(title: item.title, artist: item.channelName ?? "",
                                               artworkUrl: URL(string: item.thumbnailUrl)), resolveNote: resolveNote, resolveMs: resolveMs)
             } catch is CancellationError {
@@ -211,7 +216,8 @@ final class AppModel: ObservableObject {
     private func loadSponsorSegments(_ videoId: String) async {
         let settings = await env.settings.current()
         guard settings.sponsorBlockEnabled else { return }
-        let categories = Set(SponsorCategory.allCases.filter { settings.skipMode($0) != .disabled })
+        // Musik/„Nur Ton“: nur Nicht-Musik-Teile, andere Kategorien haben dort keinen Überspringen-Knopf.
+        let categories = Set(SponsorCategory.allCases.filter { settings.skipMode($0) != .disabled && (!lastAudioOnly || $0 == .music_offtopic) })
         guard let segments = try? await env.sponsorBlock.segments(videoId, categories: categories), !segments.isEmpty,
               current?.videoId == videoId else { return }
         skipPlanner = SponsorSkipPlanner(segments: segments, enabled: true, mode: { settings.skipMode($0) })

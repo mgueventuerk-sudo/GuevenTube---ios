@@ -54,6 +54,8 @@ struct PlayerActions {
 /// Getrennt vom `PlayerScreen`, damit CI Bilder beider Ausrichtungen rendern kann.
 struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
     let isLandscape: Bool
+    /// Sichere Ränder der Umgebung: im Querformat füllt das Bild den Schirm, die Knöpfe bleiben aber außerhalb von Notch/Home-Indikator.
+    var safeInsets = EdgeInsets()
     let video: VideoItem
     let hasCaptions: Bool
     let qualityText: String?
@@ -69,10 +71,10 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
     let playlistMenu: Playlist
     let downloadMenu: Download
 
-    init(isLandscape: Bool, video: VideoItem, hasCaptions: Bool, qualityText: String?, errorText: String?, isLoading: Bool,
+    init(isLandscape: Bool, safeInsets: EdgeInsets = EdgeInsets(), video: VideoItem, hasCaptions: Bool, qualityText: String?, errorText: String?, isLoading: Bool,
          skipLabel: String?, actions: PlayerActions, related: [VideoItem] = [], audioOnly: Bool = false, diagnostics: String? = nil, pathLabel: String? = nil,
          @ViewBuilder surface: () -> Surface, @ViewBuilder playlistMenu: () -> Playlist, @ViewBuilder downloadMenu: () -> Download) {
-        self.isLandscape = isLandscape; self.video = video; self.hasCaptions = hasCaptions; self.qualityText = qualityText
+        self.isLandscape = isLandscape; self.safeInsets = safeInsets; self.video = video; self.hasCaptions = hasCaptions; self.qualityText = qualityText
         self.errorText = errorText; self.isLoading = isLoading; self.skipLabel = skipLabel; self.actions = actions; self.related = related; self.audioOnly = audioOnly
         self.diagnostics = diagnostics; self.pathLabel = pathLabel
         self.surface = surface(); self.playlistMenu = playlistMenu(); self.downloadMenu = downloadMenu()
@@ -106,22 +108,25 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
         // Links oben immer „Schließen“, rechts oben „Ausrichtung“; unten rechts „Überspringen“.
         .overlay(alignment: .topLeading) {
             overlayButton("chevron.down", label: "Player minimieren", action: actions.minimize)
+                .padding(.leading, isLandscape ? safeInsets.leading : 0).padding(.top, isLandscape ? safeInsets.top : 0)
         }
         .overlay(alignment: .topTrailing) {
             overlayButton(isLandscape ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                           label: isLandscape ? "Hochformat" : "Querformat") {
                 OrientationControl.request(isLandscape ? .portrait : .landscape)
             }
+            .padding(.trailing, isLandscape ? safeInsets.trailing : 0).padding(.top, isLandscape ? safeInsets.top : 0)
         }
         .overlay(alignment: .bottomLeading) {
             if let pathLabel {
                 Text(pathLabel).font(.caption2.weight(.semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 8).padding(.vertical, 4).background(.black.opacity(0.55), in: Capsule()).padding(8)
+                    .padding(.leading, isLandscape ? safeInsets.leading : 0).padding(.bottom, isLandscape ? safeInsets.bottom : 0)
             }
         }
         .overlay(alignment: .bottomTrailing) {
             if let skipLabel {
-                Button(skipLabel, action: actions.skip).buttonStyle(.borderedProminent).padding(.trailing, 12).padding(.bottom, 56)
+                Button(skipLabel, action: actions.skip).buttonStyle(.borderedProminent).padding(.trailing, 12 + (isLandscape ? safeInsets.trailing : 0)).padding(.bottom, 56 + (isLandscape ? safeInsets.bottom : 0))
             }
         }
     }
@@ -238,7 +243,7 @@ struct PlayerScreen: View {
             Group {
                 if let v = app.current {
                     PlayerContent(
-                        isLandscape: landscape, video: v, hasCaptions: !app.captions.isEmpty,
+                        isLandscape: landscape, safeInsets: geo.safeAreaInsets, video: v, hasCaptions: !app.captions.isEmpty,
                         qualityText: errorText != nil ? Self.friendlyError : useEmbedded ? "Eingebetteter YouTube-Player: Warteschlange, Hintergrund und Nur-Ton sind hier nicht verfügbar." : player.plan.map { $0.qualityLabel + ($0.throttled ? " · gedrosselt" : "") + (player.startTiming.map { " · " + $0 } ?? "") },
                         errorText: nil, isLoading: { if case .loading = player.state { return true } else { return false } }(),
                         skipLabel: app.skipPrompt.map { "\($0.category.displayName) überspringen" },
