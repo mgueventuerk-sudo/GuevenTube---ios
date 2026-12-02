@@ -21,10 +21,10 @@ struct TVTopBars: View {
             HStack(spacing: 20) {
                 worldChip("Video", tag: "video", icon: "play.rectangle.fill")
                 worldChip("Musik", tag: "music", icon: "music.note")
-            }.focusSection()
+            }.frame(maxWidth: .infinity).focusSection()
             HStack(spacing: 20) {
                 ForEach(tabs, id: \.id) { t in tabChip(t.id, t.title, t.icon) }
-            }.focusSection()
+            }.frame(maxWidth: .infinity).focusSection()
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 24).padding(.bottom, 8)

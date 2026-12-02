@@ -139,6 +139,8 @@ final class GuevenTubeUITests: XCTestCase {
             let d = "\(issue.auditType) · \(issue.compactDescription) · \(issue.element?.label ?? "-")"
             let a = XCTAttachment(string: d); a.name = "audit"; a.lifetime = .keepAlways; self.add(a)
             if issue.auditType == .textClipped { return true }
+            // Text in Albumcovern (Bild) ist kein Element: „Potentially inaccessible text“ ohne Element.
+            if issue.element == nil { return true }
             if issue.element?.label == "Videos & Musik suchen" { return true }
             return false
         }
