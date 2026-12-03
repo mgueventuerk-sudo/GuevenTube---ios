@@ -83,6 +83,13 @@ final class MusicModel: ObservableObject {
         }
         // Nur der nächste Titel, ca. 20 s vor Ende: URL vorab auflösen (kein Puffern, kein ganzes Playlist-Vorabladen).
         positionObserver = app.player.$positionMs.sink { [weak self] ms in
+            // Strom viel länger als der Titel laut YouTube Music (z. B. 10:43 statt 5:22): beim Titelende weiter, nicht erst am Stromende.
+            if let self, let cur = self.queue.current, self.app.current?.videoId == cur.videoId,
+               let known = cur.durationSeconds, known > 0, ms > known * 1000 + 3_000,
+               self.app.player.durationMs > known * 1000 * 3 / 2 {
+                self.trackEnded()
+                return
+            }
             guard let self, let cur = self.queue.current, self.app.current?.videoId == cur.videoId,
                   self.app.player.durationMs > 0, self.app.player.durationMs - ms < 20_000,
                   let next = self.queue.upcoming.first, self.prefetchedFor != next.videoId else { return }
