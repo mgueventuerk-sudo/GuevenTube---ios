@@ -149,7 +149,7 @@ struct TVNowPlayingView: View {
                 ScrollView {
                     Group {
                         switch music.lyricsState {
-                        case .loaded: Text(music.lyrics?.text ?? "").font(.title3)
+                        case .loaded: TVLyricBlocks(text: music.lyrics?.text ?? "")
                         case .loading, .idle: ProgressView()
                         case .none: Text("Kein Songtext verfügbar.").foregroundStyle(.secondary)
                         case .failed: Text("Songtext konnte nicht geladen werden.").foregroundStyle(.secondary)
@@ -178,6 +178,33 @@ struct TVNowPlayingView: View {
         .padding(80)
         .background(TVAmbient(url: MusicCover.hiRes(song?.thumbnailUrl)))
         .onPlayPauseCommand { player.toggle() }
+    }
+}
+
+/// Songtext in fokussierbaren Abschnitten: Ein reiner Text lässt sich mit der Fernbedienung nicht scrollen, weil nichts den Fokus
+/// annimmt. So springt der Fokus Abschnitt für Abschnitt nach unten und die Liste scrollt mit.
+private struct TVLyricBlocks: View {
+    let text: String
+    @FocusState private var focused: Int?
+
+    private var blocks: [String] {
+        var out: [String] = []
+        for para in text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n") {
+            let lines = para.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+            for i in stride(from: 0, to: lines.count, by: 6) { out.append(lines[i..<min(i + 6, lines.count)].joined(separator: "\n")) }
+        }
+        return out.isEmpty ? [text] : out
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
+                Text(block).font(.title3)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(focused == i ? Color.white.opacity(0.14) : .clear))
+                    .focusable().focused($focused, equals: i)
+            }
+        }
     }
 }
 
