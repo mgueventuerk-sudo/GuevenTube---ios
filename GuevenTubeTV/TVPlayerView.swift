@@ -121,7 +121,7 @@ struct TVNowPlayingView: View {
                 Text(song?.title ?? "").font(.title2.bold()).lineLimit(2).multilineTextAlignment(.center)
                 Text(song?.artists ?? "").font(.title3).foregroundStyle(.secondary).lineLimit(1)
                 TVNowProgress(player: player)
-                HStack(spacing: 22) {
+                HStack(spacing: 18) {
                     Button { music.toggleShuffle() } label: { Image(systemName: "shuffle").foregroundStyle(music.queue.shuffle ? GT.accent : .primary) }
                         .focused($control, equals: .shuffle).accessibilityLabel("Zufall")
                     Button { music.previous() } label: { Image(systemName: "backward.fill") }

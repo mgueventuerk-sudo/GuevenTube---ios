@@ -100,8 +100,9 @@ struct TVIconStyle: ButtonStyle {
         init(pressed: Bool, @ViewBuilder content: () -> Content) { self.pressed = pressed; self.content = content() }
         var body: some View {
             content
-                .font(.title3)
-                .frame(minWidth: 60, minHeight: 60)
+                // Feste Größe für alle Symbole: breite wie „vor/zurück" ragten sonst über Kreis und Ring hinaus.
+                .font(.system(size: 30, weight: .semibold))
+                .frame(width: 80, height: 80)
                 .background(Circle().fill(focused ? Color.white.opacity(0.18) : TVStyle.glass))
                 .overlay(Circle().strokeBorder(GT.accent, lineWidth: focused ? 4 : 0))
                 .scaleEffect(pressed ? 1.0 : (focused ? 1.08 : 1))
