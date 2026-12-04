@@ -41,6 +41,7 @@ struct MusicView: View {
                 }
             }
             .navigationDestination(for: MusicCollection.self) { MusicDetailView(collection: $0) }
+            .refreshable { if music.searchQuery.isEmpty { await music.loadHome() } else { await music.search(music.searchQuery) } }
             .task { if music.sections.isEmpty { await music.loadHome() } }
         }
     }

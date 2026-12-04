@@ -10,7 +10,7 @@ struct TVMusicView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
+                LazyVStack(alignment: .leading, spacing: 28) {
                     if query.isEmpty && music.searchQuery.isEmpty {
                         NavigationLink { TVLikedSongsView() } label: {
                             Label("Lieblingssongs", systemImage: "heart.fill").padding(10)
@@ -27,7 +27,8 @@ struct TVMusicView: View {
                     if music.continuation != nil {
                         Button { Task { await music.loadMore() } } label: {
                             HStack { if music.loadingMore { ProgressView() }; Text("Mehr laden").padding(10) }
-                        }
+                        }                        // Lazy: erscheint erst beim Scrollen ans Ende, dann lädt es von selbst wie bei YouTube.
+                        .onAppear { Task { await music.loadMore() } }
                     }
                 }
                 .tvPage().padding(.vertical, 30)
