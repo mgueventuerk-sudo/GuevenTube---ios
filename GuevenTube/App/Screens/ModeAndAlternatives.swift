@@ -11,6 +11,11 @@ private struct ModeToolbar: ViewModifier {
     @State private var showAccount = false
     let showPicker: Bool
 
+    private var picker: some View {
+        Picker("Bereich", selection: $mode) { Text("Video").tag("video"); Text("Musik").tag("music") }
+            .pickerStyle(.segmented)
+    }
+
     func body(content: Content) -> some View {
         content
             .toolbar {
@@ -18,11 +23,16 @@ private struct ModeToolbar: ViewModifier {
                     Button { showAccount = true } label: { Image(systemName: "person.crop.circle").font(.title3) }
                         .accessibilityLabel("Konto und Einstellungen")
                 }
-                if showPicker {
-                    ToolbarItem(placement: .principal) {
-                        Picker("Bereich", selection: $mode) { Text("Video").tag("video"); Text("Musik").tag("music") }
-                            .pickerStyle(.segmented).frame(width: 180)
-                    }
+                if showPicker && !GTGlass.isAvailable {
+                    ToolbarItem(placement: .principal) { picker.frame(width: 180) }
+                }
+            }
+            // iOS 26+: Video | Musik schwebt als Glaskapsel über dem Inhalt.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if showPicker && GTGlass.isAvailable {
+                    picker.frame(width: 220).padding(4)
+                        .glassSurface(Capsule())
+                        .frame(maxWidth: .infinity).padding(.bottom, 4)
                 }
             }
             .sheet(isPresented: $showAccount) { AccountSheet() }

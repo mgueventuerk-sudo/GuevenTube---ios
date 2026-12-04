@@ -173,7 +173,10 @@ private struct VideoMiniBar: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
         }
-        .tint(GT.accent).background(.regularMaterial)
+        .tint(GT.accent)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .glassSurface(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(.horizontal, 10).padding(.bottom, 4)
         .swipeToClose { app.closePlayer() }
     }
 }
@@ -213,7 +216,10 @@ private struct MiniPlayerBar: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
         }
-        .tint(GT.accent).background(.regularMaterial)
+        .tint(GT.accent)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .glassSurface(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(.horizontal, 10).padding(.bottom, 4)
         .swipeToClose { app.closePlayer() }
     }
 

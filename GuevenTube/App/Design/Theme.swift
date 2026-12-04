@@ -33,3 +33,33 @@ private extension UIColor {
         self.init(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
 }
+
+/// Liquid Glass (iOS 26+) mit Rückfall auf Material. Nur mit Swift 6.2 (Xcode 26) übersetzt; der Rückfall gilt auch für tvOS und ältere iOS-Versionen.
+enum GTGlass {
+    static var isAvailable: Bool {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26, *) { return true }
+        #endif
+        return false
+    }
+}
+
+extension View {
+    /// Schwebende Fläche: Glas auf iOS 26+, sonst Material in derselben Form.
+    @ViewBuilder func glassSurface<S: Shape>(_ shape: S) -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26, *) { glassEffect(.regular, in: shape) } else { background(.regularMaterial, in: shape) }
+        #else
+        background(.regularMaterial, in: shape)
+        #endif
+    }
+
+    /// Reiterleiste fährt beim Scrollen nach unten zu einer kleinen Glaskapsel zusammen (iOS 26+).
+    @ViewBuilder func tabBarMinimizesOnScroll() -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26, *) { tabBarMinimizeBehavior(.onScrollDown) } else { self }
+        #else
+        self
+        #endif
+    }
+}

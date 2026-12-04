@@ -31,6 +31,7 @@ struct RootView: View {
             LibraryView().withMiniPlayer().tabItem { Label("Mediathek", systemImage: "books.vertical") }.tag(2)
                 .badge(activeDownloads)
         }
+        .tabBarMinimizesOnScroll()
         .safeAreaInset(edge: .top, spacing: 0) {
             if net.isOffline {
                 HStack(spacing: 8) {
