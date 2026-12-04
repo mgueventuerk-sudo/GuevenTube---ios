@@ -9,10 +9,14 @@ struct LibraryView: View {
     @State private var continueWatching: [VideoItem] = []
     @State private var watchLater: [VideoItem] = []
     @State private var signedIn = false
+    @State private var path: [Target] = []
     private let library = AppEnvironment.shared.library
 
+    /// Kacheln sind Buttons mit Pfad statt `NavigationLink`: Mehrere Links in einer Listenzeile lösen sonst alle den letzten aus (immer „Verlauf“).
+    private enum Target: Hashable { case favorites, musicPlaylists, musicHistory, audioDownloads, videoDownloads, playlists, subscriptions, history }
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 Section {
                     Picker("Bereich", selection: $mode) { Text("Video").tag("video"); Text("Musik").tag("music") }.pickerStyle(.segmented)
@@ -41,6 +45,18 @@ struct LibraryView: View {
                 }
             }
             .gtList()
+            .navigationDestination(for: Target.self) { target in
+                switch target {
+                case .favorites: FavoriteSongsView()
+                case .musicPlaylists: MusicPlaylistsView()
+                case .musicHistory: MusicHistoryView()
+                case .audioDownloads: DownloadsView(kind: .audio)
+                case .videoDownloads: DownloadsView(kind: .video)
+                case .playlists: PlaylistsView()
+                case .subscriptions: SubscriptionsView()
+                case .history: HistoryView()
+                }
+            }
             .navigationTitle("Mediathek")
             .modeToolbar(picker: false)
             .task { await reload() }
@@ -53,16 +69,16 @@ struct LibraryView: View {
     @ViewBuilder private var tiles: some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             if mode == "music" {
-                NavigationLink { FavoriteSongsView() } label: { LibraryTile(title: "Lieblingssongs (\(music.favorites.count))", icon: "heart.fill") }.buttonStyle(.plain)
-                NavigationLink { MusicPlaylistsView() } label: { LibraryTile(title: "Playlists", icon: "music.note.list") }.buttonStyle(.plain)
-                NavigationLink { MusicHistoryView() } label: { LibraryTile(title: "Zuletzt gehört", icon: "clock.arrow.circlepath") }.buttonStyle(.plain)
-                NavigationLink { DownloadsView(kind: .audio) } label: { LibraryTile(title: "Downloads", icon: "arrow.down.circle") }.buttonStyle(.plain)
+                Button { path.append(.favorites) } label: { LibraryTile(title: "Lieblingssongs (\(music.favorites.count))", icon: "heart.fill") }.buttonStyle(.borderless)
+                Button { path.append(.musicPlaylists) } label: { LibraryTile(title: "Playlists", icon: "music.note.list") }.buttonStyle(.borderless)
+                Button { path.append(.musicHistory) } label: { LibraryTile(title: "Zuletzt gehört", icon: "clock.arrow.circlepath") }.buttonStyle(.borderless)
+                Button { path.append(.audioDownloads) } label: { LibraryTile(title: "Downloads", icon: "arrow.down.circle") }.buttonStyle(.borderless)
             } else {
-                NavigationLink { DownloadsView(kind: .video) } label: { LibraryTile(title: "Downloads", icon: "arrow.down.circle") }.buttonStyle(.plain)
-                NavigationLink { PlaylistsView() } label: { LibraryTile(title: "Playlists", icon: "list.bullet.rectangle") }.buttonStyle(.plain)
-                NavigationLink { SubscriptionsView() } label: { LibraryTile(title: "Abos", icon: "person.2") }.buttonStyle(.plain)
+                Button { path.append(.videoDownloads) } label: { LibraryTile(title: "Downloads", icon: "arrow.down.circle") }.buttonStyle(.borderless)
+                Button { path.append(.playlists) } label: { LibraryTile(title: "Playlists", icon: "list.bullet.rectangle") }.buttonStyle(.borderless)
+                Button { path.append(.subscriptions) } label: { LibraryTile(title: "Abos", icon: "person.2") }.buttonStyle(.borderless)
                 if signedIn {
-                    NavigationLink { HistoryView() } label: { LibraryTile(title: "Verlauf", icon: "clock") }.buttonStyle(.plain)
+                    Button { path.append(.history) } label: { LibraryTile(title: "Verlauf", icon: "clock") }.buttonStyle(.borderless)
                 }
             }
         }
