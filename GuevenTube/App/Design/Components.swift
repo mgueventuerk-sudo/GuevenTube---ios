@@ -28,8 +28,8 @@ struct ChipLabel: View {
             .lineLimit(1)
             .padding(.horizontal, 14)
             .frame(minHeight: 36)
-            .background(GT.surface, in: Capsule())
             .foregroundStyle(.primary)
+            .glassSurface(Capsule())
             .contentShape(Capsule())
     }
 }

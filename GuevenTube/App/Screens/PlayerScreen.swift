@@ -134,7 +134,7 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
     private func overlayButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 36, height: 36).background(.black.opacity(0.45), in: Circle())
+                .frame(width: 36, height: 36).environment(\.colorScheme, .dark).glassSurface(Circle())
                 .frame(width: GT.Metric.touch, height: GT.Metric.touch).contentShape(Rectangle())
         }
         .accessibilityLabel(label)

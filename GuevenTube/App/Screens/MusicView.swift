@@ -263,7 +263,8 @@ struct NowPlayingView: View {
             if let song = music.queue.current {
                 let side = min(w, 340)
                 AsyncImage(url: URL(string: MusicCover.hiRes(song.thumbnailUrl) ?? "")) { $0.resizable().scaledToFill() } placeholder: { GT.surface }
-                    .frame(width: side, height: side).clipShape(RoundedRectangle(cornerRadius: 12))
+                    .frame(width: side, height: side).clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    .shadow(color: .black.opacity(0.25), radius: 24, y: 12)
                 HStack(spacing: 12) {
                     VStack(spacing: 4) {
                         Text(song.title).font(.title3.weight(.bold)).multilineTextAlignment(.center).lineLimit(2)
@@ -289,7 +290,7 @@ struct NowPlayingView: View {
                     Label("Warteschlange (\(music.queue.upcoming.count))", systemImage: "list.bullet")
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain).glassSurface(Capsule())
                 lyricsSection(width: w)
             }
         }
@@ -331,7 +332,9 @@ struct NowPlayingView: View {
                 Image(systemName: music.queue.repeatMode == .one ? "repeat.1" : "repeat")
                     .foregroundStyle(music.queue.repeatMode == .off ? GT.secondaryText : GT.accent).frame(maxWidth: .infinity, minHeight: 56)
             }.accessibilityLabel("Wiederholen")
-        }.foregroundStyle(.primary)
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 8).glassSurface(Capsule())
     }
 
     static func time(_ ms: Double) -> String {

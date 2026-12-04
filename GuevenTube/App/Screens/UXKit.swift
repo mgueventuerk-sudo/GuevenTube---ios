@@ -72,8 +72,8 @@ struct LibraryTile: View {
             Image(systemName: icon).font(.title2).foregroundStyle(GT.accent)
             Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8)
         }
-        .frame(maxWidth: .infinity, minHeight: 72)
-        .background(GT.surface, in: RoundedRectangle(cornerRadius: 12))
+        .frame(maxWidth: .infinity, minHeight: 84)
+        .glassSurface(RoundedRectangle(cornerRadius: GT.Metric.cornerCard, style: .continuous))
         .contentShape(Rectangle())
     }
 }

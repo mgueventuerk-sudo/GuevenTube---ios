@@ -16,8 +16,8 @@ enum GT {
     enum Metric {
         /// Mindestgröße tippbarer Elemente (Apple Human Interface Guidelines).
         static let touch: CGFloat = 44
-        static let cornerCard: CGFloat = 12
-        static let cornerThumb: CGFloat = 10
+        static let cornerCard: CGFloat = 20
+        static let cornerThumb: CGFloat = 16
         static let page: CGFloat = 16
     }
 }
