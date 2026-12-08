@@ -28,11 +28,14 @@ struct TVHomeView: View {
                                 .buttonStyle(TVRowStyle())
                         }.tvPage()
                     }
-                    Button { Task { await load() } } label: { Label("Aktualisieren", systemImage: "arrow.clockwise").padding(.horizontal, 8) }
-                        .buttonStyle(TVRowStyle()).tvPage()
                     ForEach(Array(shelves.enumerated()), id: \.offset) { idx, shelf in
                         TVShelfRow(title: shelf.title, items: shelf.items)
                             .onAppear { if idx >= shelves.count - 2 { Task { await more() } } }
+                        // Nach dem ersten Abschnitt: der Fokus startet so beim ersten Video, „Aktualisieren“ liegt eine Zeile darunter.
+                        if idx == 0 {
+                            Button { Task { await load() } } label: { Label("Aktualisieren", systemImage: "arrow.clockwise").padding(.horizontal, 8) }
+                                .buttonStyle(TVRowStyle()).tvPage()
+                        }
                     }
                     if loadingMore { ProgressView().frame(maxWidth: .infinity).padding() }
                 }

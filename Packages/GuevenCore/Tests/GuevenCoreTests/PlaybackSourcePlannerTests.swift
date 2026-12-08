@@ -44,6 +44,17 @@ final class PlaybackSourcePlannerTests: XCTestCase {
         XCTAssertEqual(plan.source, .audioOnly(url: "https://x/9"))
     }
 
+    func testAudioOnlyAvoidsTrackWithImplausibleDuration() throws {
+        // Länge 10 s (Testdaten); itag 140 meldet 20 s, itag 139 meldet 10 s: die plausible Spur gewinnt trotz niedrigerer Bitrate.
+        var long = aac(140, 128); long.approxDurationMs = 20_000
+        var ok = aac(139, 48); ok.approxDurationMs = 10_000
+        let plan = try PlaybackSourcePlanner.plan(playback(adaptive: [long, ok]), audioOnly: true)
+        XCTAssertEqual(plan.source, .audioOnly(url: "https://x/139"))
+        // Gibt es nur die unplausible Spur, wird sie trotzdem gespielt.
+        let only = try PlaybackSourcePlanner.plan(playback(adaptive: [long]), audioOnly: true)
+        XCTAssertEqual(only.source, .audioOnly(url: "https://x/140"))
+    }
+
     func testAudioOnlyWithoutAacFailsLoudlyInsteadOfPlayingOpus() {
         XCTAssertThrowsError(try PlaybackSourcePlanner.plan(playback(adaptive: [opus(10, 160)]), audioOnly: true))
     }

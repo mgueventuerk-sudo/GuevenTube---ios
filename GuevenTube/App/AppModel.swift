@@ -142,7 +142,8 @@ final class AppModel: ObservableObject {
                 // Lautstärke angleichen: nur absenken (laute Titel), nie anheben, damit nichts clippt.
                 player.player.volume = PlaybackSourcePlanner.volume(loudnessDb: plan.loudnessDb, enabled: settings.loudnessNormalization)
                 player.play(plan, startAtMs: resume, info: .init(title: item.title, artist: item.channelName ?? "",
-                                              artworkUrl: URL(string: item.thumbnailUrl)), resolveNote: resolveNote, resolveMs: resolveMs)
+                                              artworkUrl: URL(string: item.thumbnailUrl),
+                                              expectedDurationMs: item.durationSeconds.map { $0 * 1000 }), resolveNote: resolveNote, resolveMs: resolveMs)
             } catch is CancellationError {
             } catch {
                 playbackError = Self.describe(error)

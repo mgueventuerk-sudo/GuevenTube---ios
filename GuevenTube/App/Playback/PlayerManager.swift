@@ -15,12 +15,16 @@ final class PlayerManager: ObservableObject {
         var title: String
         var artist: String
         var artworkUrl: URL?
+        /// Laufzeit laut YouTube-Metadaten; ein viel längerer Strom wird in der Anzeige darauf begrenzt.
+        var expectedDurationMs: Int64? = nil
     }
 
     let player = AVPlayer()
     @Published private(set) var state: State = .idle
     @Published private(set) var positionMs: Int64 = 0
     @Published private(set) var durationMs: Int64 = 0
+    /// Dauer, die der Strom selbst meldet (ungekürzt); `durationMs` ist darauf begrenzt, wenn sie unplausibel lang ist.
+    private(set) var streamDurationMs: Int64 = 0
     @Published private(set) var plan: PlaybackPlan?
     /// Messwert des letzten Starts („Auflösung X ms · Start Y ms“), im Player sichtbar, damit Tempo prüfbar ist.
     @Published private(set) var startTiming: String?
@@ -312,7 +316,7 @@ final class PlayerManager: ObservableObject {
         player.pause()
         player.replaceCurrentItem(with: nil)
         itemObservers.removeAll()
-        plan = nil; info = nil; state = .idle; positionMs = 0; durationMs = 0
+        plan = nil; info = nil; state = .idle; positionMs = 0; durationMs = 0; streamDurationMs = 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         // Andere Apps dürfen wieder laut werden (schlägt fehl, solange noch Ton läuft: dann egal).
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -370,9 +374,13 @@ final class PlayerManager: ObservableObject {
             switch status {
             case .readyToPlay:
                 let d = item.duration
-                self.durationMs = d.isNumeric && d.seconds.isFinite ? Int64(d.seconds * 1000) : 0
+                let streamMs = d.isNumeric && d.seconds.isFinite ? Int64(d.seconds * 1000) : 0
+                self.streamDurationMs = streamMs
+                // Strom viel länger als die Titellänge laut Metadaten (10:43 statt 5:22): Anzeige und Fortschritt auf die Metadaten begrenzen.
+                if let expected = self.info?.expectedDurationMs, expected > 0, streamMs > expected * 3 / 2 { self.durationMs = expected }
+                else { self.durationMs = streamMs }
                 // Messwert zur falschen Laufzeit (z. B. 10:43 statt 5:22): Weg und Stromdauer ins Protokoll (Konsole.app, Kategorie „playback“).
-                Self.log.info("bereit: \(self.plan?.qualityLabel ?? "?", privacy: .public) · \(self.plan?.clientLabel ?? "?", privacy: .public) · Strom \(self.durationMs) ms · \(self.info?.title ?? "?", privacy: .private)")
+                Self.log.info("bereit: \(self.plan?.qualityLabel ?? "?", privacy: .public) · \(self.plan?.clientLabel ?? "?", privacy: .public) · Strom \(self.streamDurationMs) ms (erwartet \(self.info?.expectedDurationMs ?? 0)) · \(self.info?.title ?? "?", privacy: .private)")
                 if self.state == .loading { self.state = .ready }
                 if startAtMs > 0 {
                     // Fortsetzen: bis 2 s vor der Stelle ist recht. Ein exakter Sprung lädt und dekodiert ab dem letzten Schlüsselbild.
@@ -385,7 +393,7 @@ final class PlayerManager: ObservableObject {
                 self.player.playImmediately(atRate: self.player.defaultRate > 0 ? self.player.defaultRate : 1)
                 self.state = .playing
                 if self.startTiming == nil {
-                    self.startTiming = "Auflösung \(self.lastResolveMs) ms · Start \(Int(Date().timeIntervalSince(self.startedAt) * 1000)) ms · Strom \(self.durationMs / 1000) s"
+                    self.startTiming = "Auflösung \(self.lastResolveMs) ms · Start \(Int(Date().timeIntervalSince(self.startedAt) * 1000)) ms · Strom \(self.streamDurationMs / 1000) s"
                 }
                 self.publishNowPlaying()
             case .failed:

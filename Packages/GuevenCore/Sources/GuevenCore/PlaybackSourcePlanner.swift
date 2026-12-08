@@ -105,6 +105,13 @@ public enum PlaybackSourcePlanner {
         let aac = DownloadQualityResolver.commonAudio(adaptive).max(by: { rate($0) < rate($1) })
 
         if audioOnly {
+            // Tonspur, deren Dauer laut YouTube weit über der Titellänge liegt (z. B. 10:43 statt 5:22), nur als letzte Wahl.
+            let length = data.details?.lengthSeconds ?? 0
+            let plausible = DownloadQualityResolver.commonAudio(adaptive).filter { f in
+                guard length > 0, let d = f.approxDurationMs else { return true }
+                return d <= length * 1000 * 3 / 2
+            }
+            let aac = plausible.max(by: { rate($0) < rate($1) }) ?? aac
             if let aac, let url = aac.url { return make(.audioOnly(url: url), "Nur Ton") }
             // Kein AAC: der Ton des schlechtesten muxed-Stroms ist spielbar, WebM/Opus nicht.
             if let m = muxed.min(by: { ($0.height ?? 0) < ($1.height ?? 0) }), let url = m.url { return make(.progressive(url: url, height: m.height), "Nur Ton") }
