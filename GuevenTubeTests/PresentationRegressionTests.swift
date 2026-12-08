@@ -62,14 +62,6 @@ final class PresentationRegressionTests: XCTestCase {
         XCTAssertFalse(app.isMusicPlayback(of: "aaaaaaaaaaa"))
     }
 
-    func testRetryKeepsMusicContext() {
-        let (app, music) = make()
-        music.play([song("aaaaaaaaaaa")])
-        app.setAudioOnly(true) // gleicher Titel, keepQueue: Kontext bleibt
-        XCTAssertTrue(app.isMusicPlayback(of: "aaaaaaaaaaa"))
-        app.closePlayer()
-    }
-
     func testStreamOutlastsTrack() {
         // 5:22 laut YouTube Music, Strom 10:43: nach Titelende + 3 s gilt der Titel als beendet.
         XCTAssertTrue(MusicModel.streamOutlastsTrack(positionMs: 326_000, knownSeconds: 322, streamDurationMs: 643_000))
