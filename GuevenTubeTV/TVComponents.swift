@@ -11,9 +11,12 @@ struct TVVideoCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 TVThumb(url: item.thumbnailUrl)
                     .overlay(alignment: .bottomTrailing) { badge.padding(10) }
-                Text(item.title).font(.callout.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
-                Text([item.channelName, item.viewCountText, item.publishedText].compactMap { $0 }.joined(separator: " · "))
-                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                // Titel bis 3 Zeilen; Kanal und „Aufrufe · Alter“ in eigenen, dezenten Zeilen, damit nichts mit „…“ abgeschnitten wird.
+                Text(item.title).font(.callout.weight(.semibold)).lineLimit(3).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let channel = item.channelName { Text(channel).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                let stats = [item.viewCountText, item.publishedText].compactMap { $0 }.joined(separator: " · ")
+                if !stats.isEmpty { Text(stats).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             }
             .padding(.bottom, 8)
         }
