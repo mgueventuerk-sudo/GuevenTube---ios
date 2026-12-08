@@ -132,7 +132,7 @@ struct TVRootView: View {
         // Player zu (Zurück, Menü-Taste, Schließen): Video aus, nur Musik darf weiterlaufen.
         .onChange(of: app.showPlayer) { old, new in
             guard old, !new else { return }
-            let isMusic = music.queue.current != nil && music.queue.current?.videoId == app.current?.videoId
+            let isMusic = app.isMusicPlayback(of: music.queue.current?.videoId)
             if !isMusic { app.closePlayer() }
         }
         .overlay { TVKidsLock().environmentObject(kids) }

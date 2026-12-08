@@ -8,14 +8,23 @@ struct TVAVPlayer: UIViewControllerRepresentable {
     var skipTitle: String?
     var onSkip: () -> Void = {}
 
+    /// Merkt sich den zuletzt gesetzten Titel: Das Menü wird nur bei Änderung neu gesetzt, nicht bei jeder SwiftUI-Aktualisierung (sonst Fokusverlust).
+    final class Coordinator { var applied = false; var skipTitle: String? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
         vc.player = player.player
         vc.showsPlaybackControls = true
         apply(to: vc)
+        context.coordinator.applied = true; context.coordinator.skipTitle = skipTitle
         return vc
     }
-    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) { apply(to: vc) }
+    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {
+        guard !context.coordinator.applied || context.coordinator.skipTitle != skipTitle else { return }
+        apply(to: vc)
+        context.coordinator.applied = true; context.coordinator.skipTitle = skipTitle
+    }
 
     private func apply(to vc: AVPlayerViewController) {
         let rates: [UIAction] = [0.75, 1.0, 1.25, 1.5, 2.0].map { r in
@@ -33,7 +42,7 @@ struct TVPlayerView: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var music: MusicModel
 
-    private var isMusic: Bool { music.queue.current != nil && music.queue.current?.videoId == app.current?.videoId }
+    private var isMusic: Bool { app.isMusicPlayback(of: music.queue.current?.videoId) }
 
     var body: some View {
         ZStack {
@@ -111,6 +120,15 @@ struct TVNowPlayingView: View {
         } else { Text(" ").font(.callout) }
     }
 
+    /// Zeilen mit Titel-Kennung statt Index: Nach einem Sprung in der Warteschlange folgt der Fokus dem Titel (doppelte Titel werden nummeriert).
+    private var upcomingRows: [(id: String, index: Int, song: MusicSong)] {
+        var seen: [String: Int] = [:]
+        return music.queue.upcoming.prefix(30).enumerated().map { i, s in
+            let n = seen[s.videoId, default: 0]; seen[s.videoId] = n + 1
+            return (id: "\(s.videoId)#\(n)", index: i, song: s)
+        }
+    }
+
     static func clock(_ ms: Int64) -> String { TVVideoCard.format(max(0, ms) / 1000) }
 
     var body: some View {
@@ -163,8 +181,9 @@ struct TVNowPlayingView: View {
                 Text("Als Nächstes").tvSection()
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(Array(music.queue.upcoming.prefix(30).enumerated()), id: \.offset) { i, s in
-                            Button { music.jumpToQueue(i) } label: {
+                        ForEach(upcomingRows, id: \.id) { row in
+                            let s = row.song
+                            Button { music.jumpToQueue(row.index) } label: {
                                 VStack(alignment: .leading) { Text(s.title).lineLimit(1); Text(s.artists ?? "").font(.callout).foregroundStyle(.secondary).lineLimit(1) }
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
                             }.buttonStyle(TVRowStyle())

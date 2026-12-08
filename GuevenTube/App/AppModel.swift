@@ -2,12 +2,19 @@ import Combine
 import SwiftUI
 import GuevenCore
 
+/// Wer die Wiedergabe gestartet hat: Video-Bereich oder Musik-Warteschlange. Ersetzt den früheren Vergleich der Video-IDs.
+enum PlaybackContext: Equatable { case video, music }
+
 /// Brücke zwischen Oberfläche und Diensten: löst ein Video auf und startet die Wiedergabe. Apple-only, ungetestet.
 @MainActor
 final class AppModel: ObservableObject {
     let env = AppEnvironment.shared
     let player = PlayerManager()
     @Published private(set) var current: VideoItem?
+    /// Kontext der laufenden Wiedergabe; wird vor `current` gesetzt, damit Beobachter von `current` ihn schon neu sehen.
+    @Published private(set) var context: PlaybackContext = .video
+    /// Läuft gerade der Musiktitel mit dieser ID? (Ein Video mit gleicher ID gilt nicht als Musik.)
+    func isMusicPlayback(of videoId: String?) -> Bool { context == .music && videoId != nil && current?.videoId == videoId }
     @Published private(set) var playbackError: String?
     @Published var showPlayer = false
     /// Kanalseite als Sheet; im Player und außerhalb davon je ein eigenes Sheet (zwei Sheets gleichzeitig gehen nicht).
@@ -83,8 +90,11 @@ final class AppModel: ObservableObject {
         play(next, keepQueue: true)
     }
 
-    func play(_ item: VideoItem, audioOnly: Bool = false, showPlayer: Bool = true, keepQueue: Bool = false, startAtMs: Int64? = nil, isRouteRetry: Bool = false) {
+    /// - Parameter context: `nil` = Video, außer bei Wiederholung/Umschalten desselben Titels (`keepQueue`, `isRouteRetry`): dann bleibt der Kontext.
+    func play(_ item: VideoItem, audioOnly: Bool = false, showPlayer: Bool = true, keepQueue: Bool = false, startAtMs: Int64? = nil, isRouteRetry: Bool = false,
+              context newContext: PlaybackContext? = nil) {
         task?.cancel()
+        if let newContext { context = newContext } else if !keepQueue && !isRouteRetry { context = .video }
         if !isRouteRetry {
             // Beim Wechsel mitten im Video den Fortschritt des bisherigen sichern (sonst nur der Stand bis zu 10 s davor).
             if current != nil { saveProgress(player.positionMs, force: true) }
@@ -252,5 +262,5 @@ final class AppModel: ObservableObject {
         player.seek(toMs: target)
     }
 
-    func closePlayer() { queue = []; queueRemaining = 0; saveProgress(player.positionMs, force: true); task?.cancel(); skipPlanner = nil; skipPrompt = nil; player.stop(); current = nil; showPlayer = false }
+    func closePlayer() { queue = []; queueRemaining = 0; saveProgress(player.positionMs, force: true); task?.cancel(); skipPlanner = nil; skipPrompt = nil; player.stop(); current = nil; context = .video; showPlayer = false }
 }

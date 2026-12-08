@@ -2,6 +2,7 @@
 import AVFoundation
 import MediaPlayer
 import Combine
+import os
 import GuevenCore
 
 /// Spielt einen `PlaybackPlan` mit AVPlayer ab. Apple-only, bis zum ersten Mac-Lauf ungetestet.
@@ -32,6 +33,10 @@ final class PlayerManager: ObservableObject {
     private var itemObservers: [AnyCancellable] = []
     private var statusObserver: AnyCancellable?
     private var interruptionObserver: AnyCancellable?
+    private var resetObserver: AnyCancellable?
+    private static let log = Logger(subsystem: "GuevenTube", category: "playback")
+    /// Zuletzt geladenes Titelbild: Play/Pause schreibt die Sperrbildschirm-Infos neu, das Bild soll dabei nicht erneut geladen werden.
+    private var cachedArtwork: (url: URL, art: MPMediaItemArtwork)?
     private var loadTask: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
     private var npSync: (at: Date, pos: Double, rate: Double) = (.distantPast, 0, 0)
@@ -52,6 +57,15 @@ final class PlayerManager: ObservableObject {
             else if status == .playing, self.state == .paused { self.state = .playing; self.publishNowPlaying() }
         }
         configureRemoteCommands()
+        // Der Audio-Dienst des Systems wurde neu gestartet (selten): Sitzung neu aktivieren und denselben Weg an derselben Stelle neu starten.
+        // Ungetestet auf dem Gerät: Apple verlangt dafür eigentlich einen neuen AVPlayer.
+        resetObserver = NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in
+                guard let self, let plan = self.plan, self.state == .playing || self.state == .paused else { return }
+                Self.log.warning("Media-Services zurückgesetzt, starte neu bei \(self.positionMs) ms")
+                try? AVAudioSession.sharedInstance().setActive(true)
+                self.start(plan, startAtMs: self.positionMs, info: self.info)
+            }
         // Nach Anruf/Siri/Wecker: Wiedergabe fortsetzen, wenn iOS es empfiehlt (auch bei gesperrtem Bildschirm).
         interruptionObserver = NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
             .receive(on: DispatchQueue.main).sink { [weak self] n in
@@ -357,6 +371,8 @@ final class PlayerManager: ObservableObject {
             case .readyToPlay:
                 let d = item.duration
                 self.durationMs = d.isNumeric && d.seconds.isFinite ? Int64(d.seconds * 1000) : 0
+                // Messwert zur falschen Laufzeit (z. B. 10:43 statt 5:22): Weg und Stromdauer ins Protokoll (Konsole.app, Kategorie „playback“).
+                Self.log.info("bereit: \(self.plan?.qualityLabel ?? "?", privacy: .public) · \(self.plan?.clientLabel ?? "?", privacy: .public) · Strom \(self.durationMs) ms · \(self.info?.title ?? "?", privacy: .private)")
                 if self.state == .loading { self.state = .ready }
                 if startAtMs > 0 {
                     // Fortsetzen: bis 2 s vor der Stelle ist recht. Ein exakter Sprung lädt und dekodiert ab dem letzten Schlüsselbild.
@@ -369,7 +385,7 @@ final class PlayerManager: ObservableObject {
                 self.player.playImmediately(atRate: self.player.defaultRate > 0 ? self.player.defaultRate : 1)
                 self.state = .playing
                 if self.startTiming == nil {
-                    self.startTiming = "Auflösung \(self.lastResolveMs) ms · Start \(Int(Date().timeIntervalSince(self.startedAt) * 1000)) ms"
+                    self.startTiming = "Auflösung \(self.lastResolveMs) ms · Start \(Int(Date().timeIntervalSince(self.startedAt) * 1000)) ms · Strom \(self.durationMs / 1000) s"
                 }
                 self.publishNowPlaying()
             case .failed:
@@ -422,12 +438,18 @@ final class PlayerManager: ObservableObject {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = np
         npSync = (.distantPast, 0, -1)  // nächster Tick schreibt Position und Tempo neu
         guard let url = info.artworkUrl else { return }
+        if let cached = cachedArtwork, cached.url == url {
+            np[MPMediaItemPropertyArtwork] = cached.art
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = np
+            return
+        }
         let gen = startGeneration
         artworkTask?.cancel()
         artworkTask = Task { [weak self] in
             guard let (data, _) = try? await URLSession.shared.data(from: url), !Task.isCancelled,
                   let image = UIImage(data: data), let self, self.startGeneration == gen else { return }
             let art = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            self.cachedArtwork = (url, art)
             var cur = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
             cur[MPMediaItemPropertyArtwork] = art
             MPNowPlayingInfoCenter.default().nowPlayingInfo = cur

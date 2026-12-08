@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import os
 import GuevenCore
 
 /// Musikwiedergabe: Warteschlangenlogik aus GuevenCore (`MusicQueueState`), Ton über `AppModel`/`PlayerManager`.
@@ -16,8 +17,18 @@ final class MusicModel: ObservableObject {
     @Published private(set) var lyricsState: LyricsState = .idle
     private var lyricsVideoId: String?
 
+    private static let log = Logger(subsystem: "GuevenTube", category: "playback")
+
+    /// Der Strom läuft deutlich über das Titelende hinaus (z. B. 10:43 statt 5:22): Titel gilt als beendet.
+    /// Bedingung: Position > bekannte Dauer + 3 s und Stromdauer > 1,5 × bekannte Dauer.
+    nonisolated static func streamOutlastsTrack(positionMs: Int64, knownSeconds: Int64?, streamDurationMs: Int64) -> Bool {
+        guard let known = knownSeconds, known > 0 else { return false }
+        return positionMs > known * 1000 + 3_000 && streamDurationMs > known * 1000 * 3 / 2
+    }
+
     private let app: AppModel
     private var rng = AnyRandom()
+    private var refillGate = RefillGate()
     private var endObserver: AnyCancellable?
 
     /// Geliketen Titel (neueste zuerst) und ihre IDs für das Herz in Player und Listen.
@@ -62,7 +73,7 @@ final class MusicModel: ObservableObject {
         // Weiter/Zurück auf Sperrbildschirm und in der Kopfhörer-Steuerung nur, solange ein Musiktitel läuft.
         currentObserver = app.$current.sink { [weak self] item in
             guard let self else { return }
-            let isMusic = item != nil && item?.videoId == self.queue.current?.videoId
+            let isMusic = item != nil && self.app.context == .music && item?.videoId == self.queue.current?.videoId
             if isMusic {
                 self.app.player.trackCommands = (next: { [weak self] in self?.next() }, previous: { [weak self] in self?.previous() })
             } else {
@@ -71,7 +82,7 @@ final class MusicModel: ObservableObject {
         }
         // Titel spielt nicht (auch nach automatischer Wiederherstellung): zum nächsten springen, höchstens 3× in Folge.
         app.onUnplayable = { [weak self] item in
-            guard let self, item.videoId == self.queue.current?.videoId, self.consecutiveSkips < 3 else { return }
+            guard let self, self.app.isMusicPlayback(of: item.videoId), item.videoId == self.queue.current?.videoId, self.consecutiveSkips < 3 else { return }
             self.consecutiveSkips += 1
             self.next()
         }
@@ -84,13 +95,13 @@ final class MusicModel: ObservableObject {
         // Nur der nächste Titel, ca. 20 s vor Ende: URL vorab auflösen (kein Puffern, kein ganzes Playlist-Vorabladen).
         positionObserver = app.player.$positionMs.sink { [weak self] ms in
             // Strom viel länger als der Titel laut YouTube Music (z. B. 10:43 statt 5:22): beim Titelende weiter, nicht erst am Stromende.
-            if let self, let cur = self.queue.current, self.app.current?.videoId == cur.videoId,
-               let known = cur.durationSeconds, known > 0, ms > known * 1000 + 3_000,
-               self.app.player.durationMs > known * 1000 * 3 / 2 {
+            if let self, let cur = self.queue.current, self.app.isMusicPlayback(of: cur.videoId),
+               Self.streamOutlastsTrack(positionMs: ms, knownSeconds: cur.durationSeconds, streamDurationMs: self.app.player.durationMs) {
+                Self.log.warning("Strom länger als Titel: \(cur.videoId, privacy: .public) bekannt \(cur.durationSeconds ?? 0) s, Strom \(self.app.player.durationMs) ms, Position \(ms) ms, Weg \(self.app.player.plan?.qualityLabel ?? "?", privacy: .public) · \(self.app.player.plan?.clientLabel ?? "?", privacy: .public)")
                 self.trackEnded()
                 return
             }
-            guard let self, let cur = self.queue.current, self.app.current?.videoId == cur.videoId,
+            guard let self, let cur = self.queue.current, self.app.isMusicPlayback(of: cur.videoId),
                   self.app.player.durationMs > 0, self.app.player.durationMs - ms < 20_000,
                   let next = self.queue.upcoming.first, self.prefetchedFor != next.videoId else { return }
             self.prefetchedFor = next.videoId
@@ -314,7 +325,7 @@ final class MusicModel: ObservableObject {
 
     private func trackEnded() {
         // Nur reagieren, wenn der beendete Titel wirklich der Musiktitel ist (nicht ein später gestartetes Video).
-        guard let cur = queue.current, app.current?.videoId == cur.videoId else { return }
+        guard let cur = queue.current, app.isMusicPlayback(of: cur.videoId) else { return }
         run(queue.trackEnded(using: &rng))
     }
 
@@ -336,11 +347,14 @@ final class MusicModel: ObservableObject {
         let item = Self.video(song)
         Task { [library] in await library.recordMusicPlay(item) } // Musik-Verlauf („Zuletzt gehört“)
         // showPlayer unverändert lassen: sonst schließt jeder Titelwechsel den offenen Now-Playing-Bildschirm (tvOS).
-        app.play(item, audioOnly: true, showPlayer: app.showPlayer)
+        app.play(item, audioOnly: true, showPlayer: app.showPlayer, context: .music)
     }
 
     /// Radio-Nachschub (`next` mit `RDAMVM<id>`, wie Android).
     private func refill(_ seed: String, startWhenLoaded: Bool) async {
+        // Nachschub ohne Start nicht doppelt anfragen, solange derselbe Seed schon lädt; ein Nachschub mit Start läuft immer.
+        guard refillGate.begin(seed: seed, startWhenLoaded: startWhenLoaded) else { return }
+        defer { refillGate.end(seed: seed) }
         do {
             let json = try await musicCall("next", [("videoId", .string(seed)), ("playlistId", .string("RDAMVM\(seed)")),
                                                     ("isAudioOnly", .bool(true))])
@@ -349,4 +363,16 @@ final class MusicModel: ObservableObject {
             if let song = result.effect.play { start(song) }
         } catch { self.error = GTError.text(error) }
     }
+}
+
+/// Verhindert parallele Radio-Nachschub-Anfragen für denselben Seed (jeder Titelwechsel unter der Schwelle löste eine aus).
+struct RefillGate {
+    private var running: Set<String> = []
+    /// `true` = Anfrage darf starten. Mit `startWhenLoaded` immer, weil dann der Nutzer auf den Start wartet.
+    mutating func begin(seed: String, startWhenLoaded: Bool) -> Bool {
+        if !startWhenLoaded, running.contains(seed) { return false }
+        running.insert(seed)
+        return true
+    }
+    mutating func end(seed: String) { running.remove(seed) }
 }

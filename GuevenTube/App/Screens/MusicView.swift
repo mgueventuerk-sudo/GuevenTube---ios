@@ -129,7 +129,7 @@ struct MiniPlayer: View {
 
     var body: some View {
         Group {
-            if let song = music.queue.current, app.current?.videoId == song.videoId {
+            if let song = music.queue.current, app.isMusicPlayback(of: song.videoId) {
                 // Der Player ist ein eigenes ObservableObject: nur so zeichnet sich die Leiste bei Zustandswechseln neu.
                 MiniPlayerBar(song: song, player: app.player) { showFull = true }
             } else if let v = app.current, !app.showPlayer {

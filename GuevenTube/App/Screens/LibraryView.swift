@@ -9,6 +9,7 @@ struct LibraryView: View {
     @State private var continueWatching: [VideoItem] = []
     @State private var watchLater: [VideoItem] = []
     @State private var signedIn = false
+    @State private var loaded = false
     @State private var path: [Target] = []
     private let library = AppEnvironment.shared.library
 
@@ -25,7 +26,7 @@ struct LibraryView: View {
                 Section { tiles }
                     .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
                 if mode != "music" {
-                if continueWatching.isEmpty && watchLater.isEmpty { Text("Noch nichts gespeichert.").foregroundStyle(.secondary) }
+                if loaded && continueWatching.isEmpty && watchLater.isEmpty { Text("Noch nichts gespeichert.").foregroundStyle(.secondary) }
                 if !continueWatching.isEmpty {
                     Section("Weiterschauen") {
                         ForEach(continueWatching, id: \.videoId) { v in
@@ -88,5 +89,6 @@ struct LibraryView: View {
         signedIn = await app.env.innerTube.hasAccount()
         continueWatching = await library.continueWatching()
         watchLater = await library.watchLaterItems()
+        loaded = true
     }
 }

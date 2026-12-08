@@ -22,6 +22,9 @@ struct TVMusicView: View {
                         }
                         .pickerStyle(.segmented)
                     }
+                    Button { Task { if music.searchQuery.isEmpty { await music.loadHome() } else { await music.search(music.searchQuery) } } } label: {
+                        Label("Aktualisieren", systemImage: "arrow.clockwise").padding(10)
+                    }
                     if let e = music.error { Text(e).foregroundStyle(.secondary) }
                     TVMusicSectionsView(sections: music.sections)
                     if music.continuation != nil {

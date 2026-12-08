@@ -50,4 +50,42 @@ final class PresentationRegressionTests: XCTestCase {
         app.closePlayer()
         XCTAssertNil(app.current); XCTAssertFalse(app.showPlayer); XCTAssertEqual(app.player.state, .idle)
     }
+    // MARK: Wiedergabe-Kontext (Phase 1)
+
+    func testVideoWithSameIdAsMusicIsNotMusic() {
+        let (app, music) = make()
+        music.play([song("aaaaaaaaaaa")])
+        XCTAssertTrue(app.isMusicPlayback(of: "aaaaaaaaaaa"))
+        app.play(VideoItem(videoId: "aaaaaaaaaaa", title: "Video", thumbnailUrl: "https://example.invalid/t.jpg"))
+        XCTAssertFalse(app.isMusicPlayback(of: "aaaaaaaaaaa"), "Video mit gleicher ID galt als Musik")
+        app.closePlayer()
+        XCTAssertFalse(app.isMusicPlayback(of: "aaaaaaaaaaa"))
+    }
+
+    func testRetryKeepsMusicContext() {
+        let (app, music) = make()
+        music.play([song("aaaaaaaaaaa")])
+        app.setAudioOnly(true) // gleicher Titel, keepQueue: Kontext bleibt
+        XCTAssertTrue(app.isMusicPlayback(of: "aaaaaaaaaaa"))
+        app.closePlayer()
+    }
+
+    func testStreamOutlastsTrack() {
+        // 5:22 laut YouTube Music, Strom 10:43: nach Titelende + 3 s gilt der Titel als beendet.
+        XCTAssertTrue(MusicModel.streamOutlastsTrack(positionMs: 326_000, knownSeconds: 322, streamDurationMs: 643_000))
+        XCTAssertFalse(MusicModel.streamOutlastsTrack(positionMs: 324_000, knownSeconds: 322, streamDurationMs: 643_000), "vor Ende + 3 s")
+        XCTAssertFalse(MusicModel.streamOutlastsTrack(positionMs: 326_000, knownSeconds: 322, streamDurationMs: 400_000), "Strom nicht > 1,5-fach")
+        XCTAssertFalse(MusicModel.streamOutlastsTrack(positionMs: 326_000, knownSeconds: nil, streamDurationMs: 643_000), "unbekannte Dauer")
+        XCTAssertFalse(MusicModel.streamOutlastsTrack(positionMs: 326_000, knownSeconds: 0, streamDurationMs: 643_000))
+    }
+
+    func testRefillGateBlocksParallelRefillsOfSameSeed() {
+        var gate = RefillGate()
+        XCTAssertTrue(gate.begin(seed: "a", startWhenLoaded: false))
+        XCTAssertFalse(gate.begin(seed: "a", startWhenLoaded: false), "zweiter Nachschub desselben Seeds")
+        XCTAssertTrue(gate.begin(seed: "b", startWhenLoaded: false), "anderer Seed")
+        XCTAssertTrue(gate.begin(seed: "a", startWhenLoaded: true), "Nachschub mit Start darf nie blockiert werden")
+        gate.end(seed: "a")
+        XCTAssertTrue(gate.begin(seed: "a", startWhenLoaded: false), "nach Ende wieder frei")
+    }
 }

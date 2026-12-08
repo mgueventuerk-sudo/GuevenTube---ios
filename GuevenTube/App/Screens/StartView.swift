@@ -8,20 +8,27 @@ struct StartView: View {
     @State private var error: String?
     @State private var continuation: String?
     @State private var loadingMore = false
+    @State private var moreFailed = false
+    /// Jedes `load()` zählt hoch: ein noch laufendes `more()` einer älteren Liste verwirft sein Ergebnis.
+    @State private var generation = 0
 
     var body: some View {
         NavigationStack {
             List {
                 if let error { Text(error).font(.subheadline).foregroundStyle(GT.secondaryText).listRowBackground(GT.background) }
-                ForEach(Array(shelves.enumerated()), id: \.offset) { idx, shelf in
+                ForEach(Array(shelves.enumerated()), id: \.element.stableId) { idx, shelf in
                     Section(shelf.title) {
                         ForEach(shelf.items, id: \.videoId) { v in
                             VideoRow(item: v, style: .card)
-                                .onAppear { if idx >= shelves.count - 1, v.videoId == shelf.items.last?.videoId { Task { await more() } } }
+                                .onAppear { if idx >= shelves.count - 1, v.videoId == shelf.items.last?.videoId, !moreFailed { Task { await more() } } }
                         }
                     }
                 }
                 if loadingMore { HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(GT.background) }
+                if moreFailed {
+                    Button("Weitere Videos konnten nicht geladen werden – erneut versuchen") { Task { await more() } }
+                        .listRowBackground(GT.background)
+                }
             }
             .gtList()
             .overlay { if loading && shelves.isEmpty { ProgressView() } }
@@ -40,9 +47,11 @@ struct StartView: View {
     /// YouTube liefert die Startseite in Abschnitten: beim Erreichen des Endes die Fortsetzung laden, ohne Dubletten.
     private func more() async {
         guard let c = continuation, !loadingMore, !loading else { return }
-        loadingMore = true; defer { loadingMore = false }
+        let gen = generation
+        loadingMore = true; moreFailed = false; defer { if gen == generation { loadingMore = false } }
         do {
             let page = InnerTubeParser.parseFeed(try await app.env.innerTube.browse(browseId: nil, continuation: c), defaultShelfTitle: "Mehr")
+            guard gen == generation else { return }
             var seen = Set(shelves.flatMap { $0.items.map(\.videoId) })
             let fresh = page.shelves.compactMap { s -> Shelf? in
                 let items = s.items.filter { seen.insert($0.videoId).inserted }
@@ -52,10 +61,11 @@ struct StartView: View {
             }
             shelves += fresh
             continuation = (page.continuation == c || fresh.isEmpty && page.continuation == nil) ? nil : page.continuation
-        } catch { continuation = nil }
+        } catch { if gen == generation { moreFailed = true } }
     }
 
     private func load() async {
+        generation += 1; loadingMore = false; moreFailed = false
         loading = true; defer { loading = false }
         do {
             let json = try await app.env.innerTube.browse(browseId: "default")
@@ -68,4 +78,9 @@ struct StartView: View {
             self.error = GTError.text(error)
         }
     }
+}
+
+private extension Shelf {
+    /// Stabile Zeilenidentität (Titel + erstes Video): Videos sind über alle Abschnitte dedupliziert, die Kennung ist damit eindeutig.
+    var stableId: String { title + "|" + (items.first?.videoId ?? "") }
 }

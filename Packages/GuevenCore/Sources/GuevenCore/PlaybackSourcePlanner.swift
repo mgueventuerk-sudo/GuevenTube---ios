@@ -129,7 +129,7 @@ public enum PlaybackSourcePlanner {
         }
         if let m = muxed.min(by: { ($0.height ?? 0) < ($1.height ?? 0) }), let url = m.url { return make(.progressive(url: url, height: m.height), label(m)) }
         if !hls.isEmpty { return make(.hls(url: hls), "HLS") }
-        throw PlaybackPlanError("Kein auf dem iPhone abspielbarer Strom (nur VP9/AV1/WebM)")
+        throw PlaybackPlanError("Kein auf diesem Gerät abspielbarer Strom (nur VP9/AV1/WebM)")
     }
 
     private static func hasUrl(_ f: StreamFormat) -> Bool { !(f.url ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
