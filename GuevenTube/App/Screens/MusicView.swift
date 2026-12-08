@@ -358,6 +358,7 @@ private struct NowPlayingProgress: View {
                 Spacer()
                 Text(NowPlayingView.time(Double(player.durationMs)))
             }.font(.caption.monospacedDigit()).foregroundStyle(GT.secondaryText)
+            if let d = player.durationDiag { Text(d).font(.caption2).foregroundStyle(GT.secondaryText).multilineTextAlignment(.center) }
         }
     }
 }

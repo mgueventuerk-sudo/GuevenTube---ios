@@ -25,6 +25,8 @@ final class PlayerManager: ObservableObject {
     @Published private(set) var durationMs: Int64 = 0
     /// Dauer, die der Strom selbst meldet (ungekürzt); `durationMs` ist darauf begrenzt, wenn sie unplausibel lang ist.
     private(set) var streamDurationMs: Int64 = 0
+    /// Nur bei unplausibler Stromdauer: Messwerte des Stroms (itag, `dur`, `clen`, Spurdaten) zur Ursachensuche, im Player sichtbar.
+    @Published private(set) var durationDiag: String?
     @Published private(set) var plan: PlaybackPlan?
     /// Messwert des letzten Starts („Auflösung X ms · Start Y ms“), im Player sichtbar, damit Tempo prüfbar ist.
     @Published private(set) var startTiming: String?
@@ -137,6 +139,7 @@ final class PlayerManager: ObservableObject {
     private func start(_ plan: PlaybackPlan, startAtMs: Int64, info: NowPlaying?) {
         loadTask?.cancel()
         watchdog?.cancel()
+        durationDiag = nil
         startGeneration += 1
         let generation = startGeneration
         self.plan = plan
@@ -379,6 +382,8 @@ final class PlayerManager: ObservableObject {
                 // Strom viel länger als die Titellänge laut Metadaten (10:43 statt 5:22): Anzeige und Fortschritt auf die Metadaten begrenzen.
                 if let expected = self.info?.expectedDurationMs, expected > 0, streamMs > expected * 3 / 2 { self.durationMs = expected }
                 else { self.durationMs = streamMs }
+                self.durationDiag = nil
+                if let expected = self.info?.expectedDurationMs, expected > 0, streamMs > expected * 3 / 2 { self.describeMismatch(item, streamMs: streamMs, expected: expected) }
                 // Messwert zur falschen Laufzeit (z. B. 10:43 statt 5:22): Weg und Stromdauer ins Protokoll (Konsole.app, Kategorie „playback“).
                 Self.log.info("bereit: \(self.plan?.qualityLabel ?? "?", privacy: .public) · \(self.plan?.clientLabel ?? "?", privacy: .public) · Strom \(self.streamDurationMs) ms (erwartet \(self.info?.expectedDurationMs ?? 0)) · \(self.info?.title ?? "?", privacy: .private)")
                 if self.state == .loading { self.state = .ready }
@@ -411,6 +416,22 @@ final class PlayerManager: ObservableObject {
                              error: n.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error, generation: generation)
             }.store(in: &itemObservers)
         player.replaceCurrentItem(with: item)
+    }
+
+    /// Hält fest, womit der Strom seine zu lange Dauer begründet: URL-Parameter (`dur` = Dauer laut YouTube, `clen` = Dateigröße) und Spurdaten des Geräts.
+    private func describeMismatch(_ item: AVPlayerItem, streamMs: Int64, expected: Int64) {
+        let items = (item.asset as? AVURLAsset).flatMap { URLComponents(url: $0.url, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+        func param(_ n: String) -> String { items.first { $0.name == n }?.value ?? "-" }
+        var text = "Strom \(streamMs / 1000) s ≠ Titel \(expected / 1000) s · itag \(param("itag")) · dur \(param("dur")) · clen \(param("clen")) · \(plan?.clientLabel ?? "?")"
+        durationDiag = text
+        Task { [weak self] in
+            guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first else { return }
+            let rate = (try? await track.load(.estimatedDataRate)) ?? 0
+            let span = (try? await track.load(.timeRange).duration.seconds) ?? 0
+            text += " · Spur \(Int(span)) s, \(Int(rate / 1000)) kbit/s"
+            self?.durationDiag = text
+            Self.log.warning("\(text, privacy: .public)")
+        }
     }
 
     private func tick(_ t: CMTime) {

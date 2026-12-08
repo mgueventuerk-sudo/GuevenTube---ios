@@ -236,6 +236,7 @@ private struct TVNowProgress: View {
             HStack {
                 Text(TVNowPlayingView.clock(player.positionMs)); Spacer(); Text(TVNowPlayingView.clock(player.durationMs))
             }.font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+            if let d = player.durationDiag { Text(d).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center) }
         }.frame(width: 560)
     }
 }
