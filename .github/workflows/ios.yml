@@ -44,7 +44,7 @@ jobs:
         run: echo "::warning::Kein iPhone-Simulator auf dem Runner. App-Tests uebersprungen, Core-Tests liefen oben."
       - name: Unsigniertes IPA (zum Sideloading)
         run: |
-          xcodebuild archive -project GuevenTube.xcodeproj -scheme GuevenTube -configuration Release -sdk iphoneos -archivePath build/GT.xcarchive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+          xcodebuild archive -project GuevenTube.xcodeproj -scheme GuevenTube -configuration Release -sdk iphoneos -archivePath build/GT.xcarchive CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
           mkdir -p build/Payload && cp -R build/GT.xcarchive/Products/Applications/GuevenTube.app build/Payload/
           (cd build && zip -qr GuevenTube-unsigned.ipa Payload)
           shasum -a 256 build/GuevenTube-unsigned.ipa > build/SHA256SUMS.txt
@@ -66,7 +66,7 @@ jobs:
         run: xcodebuild build -project GuevenTube.xcodeproj -scheme GuevenTubeTV -destination "generic/platform=tvOS Simulator" CODE_SIGNING_ALLOWED=NO
       - name: Unsigniertes Apple-TV-IPA (Geräte-SDK, zum Sideloading)
         run: |
-          xcodebuild archive -project GuevenTube.xcodeproj -scheme GuevenTubeTV -configuration Release -sdk appletvos -archivePath build/GTTV.xcarchive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+          xcodebuild archive -project GuevenTube.xcodeproj -scheme GuevenTubeTV -configuration Release -sdk appletvos -archivePath build/GTTV.xcarchive CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
           mkdir -p build/Payload && cp -R build/GTTV.xcarchive/Products/Applications/*.app build/Payload/
           (cd build && zip -qr GuevenTubeTV-unsigned.ipa Payload)
           shasum -a 256 build/GuevenTubeTV-unsigned.ipa > build/SHA256SUMS-tv.txt

@@ -37,12 +37,19 @@ struct TVAccountView: View {
                     }
                     Text("Apple TV hat keinen eingebetteten YouTube-Player und erzeugt keinen PO-Token. Es gelten nur Wege ohne Token.")
                         .font(.subheadline).foregroundStyle(.secondary)
+
+                    Text("App").tvSection().padding(.top, 20)
+                    // Build = Nummer des CI-Laufs: damit lässt sich erkennen, ob die neueste Version installiert ist.
+                    Text("Version \(Self.version) (Build \(Self.build))").font(.callout).foregroundStyle(.secondary)
                 }
                 .tvPage().padding(.vertical, 30)
             }
             .task { await settings.load(); await account.refresh(); choices = await AppEnvironment.shared.resolver.clientChoices() }
         }
     }
+
+    private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    private static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
 
     private func accountRow(_ a: AccountCredentials) -> some View {
         HStack(spacing: 24) {

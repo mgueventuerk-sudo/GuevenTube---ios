@@ -11,6 +11,8 @@ struct TVMusicView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 28) {
+                    // Eigenes Suchfeld statt `.searchable`: Das System-Suchfeld ließ sich aus der oberen Leiste per „Runter“ nicht verlassen.
+                    TextField("Musik suchen", text: $query).onSubmit { Task { await music.search(query) } }
                     if query.isEmpty && music.searchQuery.isEmpty {
                         NavigationLink { TVLikedSongsView() } label: {
                             Label("Lieblingssongs", systemImage: "heart.fill").padding(10)
@@ -37,8 +39,6 @@ struct TVMusicView: View {
                 .tvPage().padding(.vertical, 30)
             }
             .overlay { if music.loading && music.sections.isEmpty { ProgressView() } }
-            .searchable(text: $query, prompt: "Musik suchen")
-            .onSubmit(of: .search) { Task { await music.search(query) } }
             .onChange(of: query) { _, new in if new.isEmpty, !music.searchQuery.isEmpty { Task { await music.loadHome() } } }
             .navigationDestination(for: MusicCollection.self) { TVMusicDetailView(collection: $0) }
             .task { if music.sections.isEmpty { await music.loadHome() } }

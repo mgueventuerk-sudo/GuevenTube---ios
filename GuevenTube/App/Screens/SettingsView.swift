@@ -56,6 +56,10 @@ struct SettingsView: View {
             }
             kidsSection
             Section("Titel") { Toggle("DeArrow (bessere Titel und Vorschaubilder)", isOn: binding(\.deArrowEnabled)) }
+            // Build = Nummer des CI-Laufs: damit lässt sich erkennen, ob die neueste Version installiert ist.
+            Section("App") {
+                LabeledContent("Version", value: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") (Build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))")
+            }
         }
         .navigationTitle("Einstellungen")
         .task { await model.load() }
