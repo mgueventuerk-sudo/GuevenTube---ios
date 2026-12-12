@@ -67,8 +67,10 @@ extension View {
     @ViewBuilder func roundedInputField() -> some View {
         #if os(iOS) && compiler(>=6.4)
         if #available(iOS 27, *) { textFieldStyle(.bordered).textInputBorderShape(.roundedRectangle) } else { textFieldStyle(.roundedBorder) }
-        #else
+        #elseif os(iOS)
         textFieldStyle(.roundedBorder)
+        #else
+        self
         #endif
     }
 
