@@ -51,7 +51,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: GuevenTube-ipa, path: "build/GuevenTube-unsigned.ipa\nbuild/SHA256SUMS.txt" }
   tvos:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: Kennungen einsetzen (Repository-Secrets)
@@ -73,22 +73,6 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :DTPlatformName" build/Payload/*.app/Info.plist || true
       - uses: actions/upload-artifact@v4
         with: { name: GuevenTubeTV-ipa, path: "build/GuevenTubeTV-unsigned.ipa\nbuild/SHA256SUMS-tv.txt" }
-  tvos-xcode26:
-    # Frühwarnung: tvOS-Quelltext mit Xcode 26 übersetzen (der Auslieferungs-Build läuft weiter auf Xcode 16). Bricht den Lauf nicht ab.
-    runs-on: macos-26
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - name: Kennungen einsetzen (Repository-Secrets)
-        env:
-          YT_TV_CLIENT_ID: ${{ secrets.YT_TV_CLIENT_ID }}
-          YT_TV_CLIENT_SECRET: ${{ secrets.YT_TV_CLIENT_SECRET }}
-          YT_WEB_API_KEY: ${{ secrets.YT_WEB_API_KEY }}
-        run: sh scripts/inject-secrets.sh
-      - run: brew install xcodegen
-      - run: xcodegen generate
-      - name: Apple-TV-Build mit Xcode 26 (Simulator-SDK, unsigniert)
-        run: xcodebuild build -project GuevenTube.xcodeproj -scheme GuevenTubeTV -destination "generic/platform=tvOS Simulator" CODE_SIGNING_ALLOWED=NO
   release:
     # Tag-Push v* oder manueller Start auf main mit `release_tag`: Entwurfs-Release mit beiden IPAs. Bewusst Entwurf:
     # Die IPAs enthalten die eingesetzten Repository-Secrets, das Repo ist öffentlich. Einen Entwurf sehen nur Nutzer mit Schreibrecht.

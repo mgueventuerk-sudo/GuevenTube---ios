@@ -57,7 +57,7 @@ struct MusicView: View {
     }
 
     private var filterChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(MusicModel.SearchFilter.allCases) { f in
                     Button { Task { await music.setFilter(f) } } label: {
@@ -68,6 +68,7 @@ struct MusicView: View {
                 }
             }.padding(.vertical, 2)
         }
+        .scrollIndicators(.hidden)
         .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16)).listRowBackground(Color.clear)
     }
 
@@ -120,6 +121,24 @@ struct PlayPauseIcon: View {
 extension View {
     /// Mini-Player über der Tab-Leiste; gilt auch für alle Seiten, die im Tab geöffnet werden.
     func withMiniPlayer() -> some View { safeAreaInset(edge: .bottom, spacing: 0) { MiniPlayer() } }
+
+    /// Mini-Player je Reiterseite, nur wo es kein System-Zubehör gibt (vor iOS 26.1, siehe `tabMiniPlayer`).
+    @ViewBuilder func pageMiniPlayer() -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26.1, *) { self } else { withMiniPlayer() }
+        #else
+        withMiniPlayer()
+        #endif
+    }
+
+    /// iOS 26.1+: Mini-Player als System-Zubehör über der Reiterleiste (verschwindet mit `isEnabled`, schrumpft mit der Leiste).
+    @ViewBuilder func tabMiniPlayer(visible: Bool) -> some View {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26.1, *) { tabViewBottomAccessory(isEnabled: visible) { MiniPlayer() } } else { self }
+        #else
+        self
+        #endif
+    }
 }
 
 struct MiniPlayer: View {

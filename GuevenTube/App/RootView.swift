@@ -24,13 +24,33 @@ struct RootView: View {
         _music = StateObject(wrappedValue: MusicModel(app: a))
     }
 
-    var body: some View {
-        TabView(selection: $router.tab) {
-            HomeView().withMiniPlayer().tabItem { Label("Start", systemImage: "house") }.tag(0)
-            SearchView().withMiniPlayer().tabItem { Label("Suche", systemImage: "magnifyingglass") }.tag(1)
-            LibraryView().withMiniPlayer().tabItem { Label("Mediathek", systemImage: "books.vertical") }.tag(2)
-                .badge(activeDownloads)
+    /// Läuft etwas im Mini-Player? (Gleiche Bedingung wie in `MiniPlayer`.)
+    private var showsMiniPlayer: Bool {
+        if let song = music.queue.current, app.isMusicPlayback(of: song.videoId) { return true }
+        return app.current != nil && !app.showPlayer
+    }
+
+    /// iOS 18+: `Tab` mit eigenem Such-Reiter (rechts abgesetzt); davor die klassischen Reiter.
+    @ViewBuilder private var tabs: some View {
+        if #available(iOS 18, *) {
+            TabView(selection: $router.tab) {
+                Tab("Start", systemImage: "house", value: 0) { HomeView().pageMiniPlayer() }
+                Tab("Mediathek", systemImage: "books.vertical", value: 2) { LibraryView().pageMiniPlayer() }
+                    .badge(activeDownloads)
+                Tab("Suche", systemImage: "magnifyingglass", value: 1, role: .search) { SearchView().pageMiniPlayer() }
+            }
+        } else {
+            TabView(selection: $router.tab) {
+                HomeView().pageMiniPlayer().tabItem { Label("Start", systemImage: "house") }.tag(0)
+                SearchView().pageMiniPlayer().tabItem { Label("Suche", systemImage: "magnifyingglass") }.tag(1)
+                LibraryView().pageMiniPlayer().tabItem { Label("Mediathek", systemImage: "books.vertical") }.tag(2)
+                    .badge(activeDownloads)
+            }
         }
+    }
+
+    var body: some View {
+        tabs
         .tabBarMinimizesOnScroll()
         .safeAreaInset(edge: .top, spacing: 0) {
             if net.isOffline {
@@ -51,6 +71,7 @@ struct RootView: View {
         .environmentObject(app)
         .environmentObject(music)
         .environmentObject(kids)
+        .tabMiniPlayer(visible: showsMiniPlayer)
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { link.suspendForBackground(); Task { await WidgetBridge.refresh() } } else if phase == .active { link.resumeFromBackground() }
         }

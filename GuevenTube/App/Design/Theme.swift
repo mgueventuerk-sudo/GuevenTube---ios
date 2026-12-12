@@ -54,6 +54,24 @@ extension View {
         #endif
     }
 
+    /// Sheets blenden ineinander über statt zu schieben (iOS 27+, nur mit Xcode 27 / Swift 6.4 übersetzt).
+    @ViewBuilder func sheetCrossFade() -> some View {
+        #if os(iOS) && compiler(>=6.4)
+        if #available(iOS 27, *) { navigationTransition(.crossFade) } else { self }
+        #else
+        self
+        #endif
+    }
+
+    /// Eingabefeld mit runder Kontur: ab iOS 27 `.bordered` + `textInputBorderShape`, davor `.roundedBorder`.
+    @ViewBuilder func roundedInputField() -> some View {
+        #if os(iOS) && compiler(>=6.4)
+        if #available(iOS 27, *) { textFieldStyle(.bordered).textInputBorderShape(.roundedRectangle) } else { textFieldStyle(.roundedBorder) }
+        #else
+        textFieldStyle(.roundedBorder)
+        #endif
+    }
+
     /// Reiterleiste fährt beim Scrollen nach unten zu einer kleinen Glaskapsel zusammen (iOS 26+).
     @ViewBuilder func tabBarMinimizesOnScroll() -> some View {
         #if os(iOS) && compiler(>=6.2)

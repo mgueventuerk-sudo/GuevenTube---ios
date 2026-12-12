@@ -182,7 +182,7 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
     }
 
     private var chips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 if !video.isLive {
                     ChipButton(title: audioOnly ? "Mit Bild" : "Nur Ton", systemImage: audioOnly ? "play.rectangle" : "headphones", action: actions.toggleAudioOnly)
@@ -197,6 +197,7 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
             }
             .padding(.vertical, 2)
         }
+        .scrollIndicators(.hidden)
     }
 }
 
@@ -281,12 +282,12 @@ struct PlayerScreen: View {
             .persistentSystemOverlays(landscape ? .hidden : .automatic)
         }
         .sheet(isPresented: $showAlternatives) {
-            if let v = app.current { AlternativePlaybackSheet(video: v, embedded: $manualEmbedded) { app.reresolve() }.environmentObject(app) }
+            if let v = app.current { AlternativePlaybackSheet(video: v, embedded: $manualEmbedded) { app.reresolve() }.environmentObject(app).sheetCrossFade() }
         }
         .onChange(of: useEmbedded) { _, on in if on { player.pause() } }
-        .sheet(isPresented: $showTranscript) { TranscriptView().environmentObject(app) }
-        .sheet(isPresented: $showComments) { if let v = app.current { CommentsView(videoId: v.videoId) } }
-        .sheet(isPresented: $showChat) { if let v = app.current { LiveChatView(videoId: v.videoId) } }
+        .sheet(isPresented: $showTranscript) { TranscriptView().environmentObject(app).sheetCrossFade() }
+        .sheet(isPresented: $showComments) { if let v = app.current { CommentsView(videoId: v.videoId).sheetCrossFade() } }
+        .sheet(isPresented: $showChat) { if let v = app.current { LiveChatView(videoId: v.videoId).sheetCrossFade() } }
         .sheet(item: Binding(get: { app.showPlayer ? app.channelRoute : nil }, set: { app.channelRoute = $0 })) { c in
             NavigationStack { ChannelView(channel: c).doneToolbar { app.channelRoute = nil } }
                 .environmentObject(app)
