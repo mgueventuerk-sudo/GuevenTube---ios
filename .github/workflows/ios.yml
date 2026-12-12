@@ -9,7 +9,7 @@ on:
         type: boolean
         default: false
       release_tag:
-        description: "Release: Tag auf main setzen und Entwurfs-Release anlegen (z. B. v0.1.0); leer = kein Release"
+        description: "Release: Tag auf main setzen und Release veröffentlichen (z. B. v0.1.0); leer = kein Release"
         type: string
         default: ""
 jobs:
@@ -74,8 +74,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: GuevenTubeTV-ipa, path: "build/GuevenTubeTV-unsigned.ipa\nbuild/SHA256SUMS-tv.txt" }
   release:
-    # Tag-Push v* oder manueller Start auf main mit `release_tag`: Entwurfs-Release mit beiden IPAs. Bewusst Entwurf:
-    # Die IPAs enthalten die eingesetzten Repository-Secrets, das Repo ist öffentlich. Einen Entwurf sehen nur Nutzer mit Schreibrecht.
+    # Tag-Push v* oder manueller Start auf main mit `release_tag`: veröffentlichtes Release mit beiden IPAs.
+    # Achtung: Die IPAs enthalten die eingesetzten Repository-Secrets, das Repo ist öffentlich (bewusste Entscheidung des Inhabers).
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && github.ref == 'refs/heads/main')
     needs: [build, tvos]
     runs-on: ubuntu-latest
@@ -91,9 +91,9 @@ jobs:
           echo "$TAG" | grep -Eq '^v[0-9A-Za-z._-]+$' || { echo "::error::Tag muss mit v beginnen, z. B. v0.1.0"; exit 1; }
           git tag "$TAG" "$GITHUB_SHA"
           git push origin "refs/tags/$TAG"
-      - name: Entwurfs-Release anlegen
+      - name: Release veröffentlichen
         env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ inputs.release_tag || github.ref_name }}" }
-        run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes --title "$TAG"
+        run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "$TAG"
   screens:
     # Echte Bildschirmfotos der App im Simulator (Apple TV: Reiter 0/2/3/4, iPhone: Start). Nur Anschauungsmaterial, kein Test.
     if: inputs.emulator
