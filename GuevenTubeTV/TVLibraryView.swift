@@ -7,6 +7,9 @@ struct TVLibraryView: View {
     @State private var continueWatching: [VideoItem] = []
     @State private var watchLater: [VideoItem] = []
     @State private var subs: [LocalSubscription] = []
+    @State private var accountSubs: [SubscribedChannel] = []
+    /// Hinweis statt stillem Ausblenden, wenn die Konto-Abos nicht geladen werden konnten oder leer sind.
+    @State private var subsNote: String?
     @State private var history: [VideoItem] = []
     private let library = AppEnvironment.shared.library
 
@@ -16,19 +19,24 @@ struct TVLibraryView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     if !continueWatching.isEmpty { TVShelfRow(title: "Weiterschauen", items: continueWatching) }
                     if !watchLater.isEmpty { TVShelfRow(title: "Später ansehen", items: watchLater) }
-    if !history.isEmpty { TVShelfRow(title: "Verlauf (YouTube)", items: history) }
-                    if !subs.isEmpty {
-                        Text("Abos").tvSection().padding(.leading, 80)
+                    Text("Abos").tvSection().padding(.leading, 80)
+                    if allSubs.isEmpty {
+                        Text(subsNote ?? "Keine Abos gefunden. Kanal öffnen → Abonnieren.").foregroundStyle(.secondary).padding(.horizontal, 80)
+                    } else {
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(spacing: 30) {
-                                ForEach(subs, id: \.channelId) { s in
-                                    Button { app.channelRoute = ChannelRef(channelId: s.channelId, name: s.name, avatarUrl: s.avatarUrl) } label: {
-                                        Text(s.name).font(.callout.weight(.semibold)).lineLimit(1).padding(20).frame(width: 300)
+                                ForEach(allSubs, id: \.channelId) { c in
+                                    Button { app.channelRoute = ChannelRef(channelId: c.channelId, name: c.name, avatarUrl: c.avatarUrl) } label: {
+                                        HStack(spacing: 10) {
+                                            Text(c.name).font(.callout.weight(.semibold)).lineLimit(1)
+                                            if c.isNew { Circle().fill(GT.accent).frame(width: 12, height: 12) }
+                                        }.padding(20).frame(width: 300)
                                     }.buttonStyle(TVRowStyle())
                                 }
                             }.padding(.horizontal, 80).padding(.vertical, 20)
                         }
                     }
+                    if !history.isEmpty { TVShelfRow(title: "Verlauf (YouTube)", items: history) }
                     if !music.favorites.isEmpty {
                         Text("Lieblingssongs").tvSection().padding(.leading, 80)
                         VStack(spacing: 12) {
@@ -48,7 +56,7 @@ struct TVLibraryView: View {
                             Label("Neue Playlist", systemImage: "plus").padding(10)
                         }
                     }.padding(.horizontal, 80)
-                    if continueWatching.isEmpty && watchLater.isEmpty && subs.isEmpty && music.favorites.isEmpty && music.playlists.isEmpty {
+                    if continueWatching.isEmpty && watchLater.isEmpty && allSubs.isEmpty && music.favorites.isEmpty && music.playlists.isEmpty {
                         Text("Noch nichts gespeichert. Auf Karten lange drücken: „Später ansehen“.").foregroundStyle(.secondary).tvPage()
                     }
                 }
@@ -57,6 +65,7 @@ struct TVLibraryView: View {
             .navigationDestination(for: Int64.self) { id in TVLocalPlaylistView(playlistId: id).environmentObject(music) }
             .task {
                 await reload()
+                await loadAccountSubs()
                 if let json = try? await app.env.innerTube.browse(browseId: InnerTubeService.browseHistory) {
                     history = Array(InnerTubeParser.parseFeed(json, defaultShelfTitle: "Verlauf").shelves.flatMap(\.items).prefix(30))
                 }
@@ -64,6 +73,24 @@ struct TVLibraryView: View {
                 for await _ in await library.updates() { await reload() }
             }
         }
+    }
+
+    /// Abos des angemeldeten Kontos (wie auf dem iPhone) und lokale Abos dieses Geräts, ohne Doppelte.
+    private var allSubs: [SubRow] {
+        var seen = Set<String>()
+        let rows = accountSubs.map { SubRow(channelId: $0.channelId, name: $0.name, avatarUrl: $0.avatarUrl, isNew: $0.hasNewContent) }
+            + subs.map { SubRow(channelId: $0.channelId, name: $0.name, avatarUrl: $0.avatarUrl, isNew: false) }
+        return rows.filter { seen.insert($0.channelId).inserted }
+    }
+
+    private struct SubRow { let channelId: String; let name: String; let avatarUrl: String?; let isNew: Bool }
+
+    private func loadAccountSubs() async {
+        guard await app.env.innerTube.hasAccount() else { subsNote = "Nicht angemeldet. Unter Konto anmelden, um deine Abos zu sehen."; return }
+        do {
+            accountSubs = InnerTubeParser.parseSubscriptionChannels(try await app.env.innerTube.browse(browseId: InnerTubeService.browseSubscriptions))
+            subsNote = accountSubs.isEmpty ? "Keine Abos im Konto gefunden." : nil
+        } catch { subsNote = GTError.text(error) }
     }
 
     private func reload() async {
