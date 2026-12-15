@@ -72,8 +72,8 @@ Alle Zahlen stammen aus echten GitHub-Actions-Läufen. Nicht Gemessenes ist ausd
 |---|---|
 | F1 | Ursache eingegrenzt (Toolchain, Resolver-Tests mit Abdeckung auf Xcode 26.6), kein App-Fehler belegt; Umgehung: Abdeckungs-Gate bleibt auf macos-15, Audit-Lauf zeigt Abdeckungs-Schritt als Diagnose. Compiler-Meldung an Apple (Feedback) offen |
 | F2 | offen (bewusste Entscheidung, keine Rotation) |
-| F3 | offen |
-| F4 | offen |
+| F3 | teilweise behoben: Hinweis in der tvOS-Mediathek (`TVLibraryView.swift`); Ursache bleibt (Caches, kein dauerhafter Speicher auf sideloadetem Apple TV [wahrscheinlich]). Export/Import nicht umgesetzt (tvOS ohne Dateiauswahl). Nur per CI kompiliert, optisch nicht geprüft |
+| F4 | teilweise behoben: `-offlineMock YES` (`OfflineMockTransport`, 2 Core-Tests) liefert feste Suchtreffer; Offline-UI-Tests grün (iOS 26.5 `testSearchShowsFixedResultsOffline`, tvOS ebenso, Run 49641189170). Wiedergabe-, Video- und Musik-UI-Tests (`testVideoPlaybackStartsWithoutError`, `testMusicPlaybackAndNext`) brauchen weiter echtes YouTube und bleiben Live-Tests (`ios.yml`) |
 | F5 | behoben: `PlayerManager.deinit` entfernt die Remote-Command-Targets; Lauf 49612785128 grün; kein eigener Test möglich |
 | F6 | behoben in Audit-Workflow und `ios.yml` (`shell: bash` mit pipefail); das Coverage-Gate in `ios.yml` kann jetzt erstmals wirklich rot werden |
 | F7 | offen (Xcode-27-Runner fehlt) |
