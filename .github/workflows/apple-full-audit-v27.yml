@@ -98,3 +98,31 @@ jobs:
             build/${{ matrix.name }}.log
             gate.txt
           if-no-files-found: ignore
+  tvos-ui:
+    # Fokus-Falle-Tests mit der Siri Remote (nur AuditFocusTests: ohne Live-YouTube-Abhängigkeit). Runtime-Hinweis siehe Gate in `platform`.
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kennungen einsetzen (Repository-Secrets)
+        env:
+          YT_TV_CLIENT_ID: ${{ secrets.YT_TV_CLIENT_ID }}
+          YT_TV_CLIENT_SECRET: ${{ secrets.YT_TV_CLIENT_SECRET }}
+          YT_WEB_API_KEY: ${{ secrets.YT_WEB_API_KEY }}
+        run: sh scripts/inject-secrets.sh
+      - run: brew install xcodegen && xcodegen generate
+      - name: Apple-TV-Simulator
+        id: sim
+        run: |
+          HAVE=$(xcrun simctl list runtimes | grep -E "^tvOS [0-9]" | grep -v unavailable | sed -E "s/^tvOS ([0-9.]+).*/\1/" | sort -V | tail -1)
+          BLOCK=$(xcrun simctl list devices available | awk -v rt="-- tvOS $HAVE --" '$0 ~ /^-- /{on=($0==rt)} on')
+          UDID=$(echo "$BLOCK" | grep 'Apple TV' | grep -m1 -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"; echo "tvOS $HAVE (nicht 27) $UDID" >> "$GITHUB_STEP_SUMMARY"
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Fokus-Tests
+        run: |
+          mkdir -p build
+          xcodebuild test -project GuevenTube.xcodeproj -scheme GuevenTubeTVUI -only-testing:GuevenTubeTVUITests/AuditFocusTests \
+            -destination "id=${{ steps.sim.outputs.udid }}" -resultBundlePath build/tvui.xcresult CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/tvui.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: audit-tvOS-UI, path: "build/tvui.xcresult\nbuild/tvui.log", if-no-files-found: ignore }
