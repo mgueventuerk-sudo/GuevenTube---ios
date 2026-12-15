@@ -25,7 +25,7 @@ jobs:
           swift test --package-path Packages/GuevenCore 2>&1 | tee build-core.log
           echo "### Core (swift test, ohne Abdeckung)" >> "$GITHUB_STEP_SUMMARY"
           grep -E "Executed [0-9]+ tests" build-core.log | tail -1 >> "$GITHUB_STEP_SUMMARY" || true
-      - name: GuevenCore-Tests mit Abdeckung (Diagnose; F1: Toolchain-Absturz mit Abdeckung auf macos-26/Xcode 26.6, Abdeckungs-Gate läuft in ios.yml auf macos-15)
+      - name: "GuevenCore-Tests mit Abdeckung (Diagnose; F1: Toolchain-Absturz mit Abdeckung auf macos-26/Xcode 26.6, Abdeckungs-Gate läuft in ios.yml auf macos-15)"
         continue-on-error: true
         run: |
           swift test --package-path Packages/GuevenCore --enable-code-coverage 2>&1 | tee build-core-cov.log
@@ -135,8 +135,36 @@ jobs:
       - name: Fokus-Tests
         run: |
           mkdir -p build
-          xcodebuild test -project GuevenTube.xcodeproj -scheme GuevenTubeTVUI -only-testing:GuevenTubeTVUITests/AuditFocusTests \
+          xcodebuild test -project GuevenTube.xcodeproj -scheme GuevenTubeTVUI -only-testing:GuevenTubeTVUITests/AuditFocusTests -only-testing:GuevenTubeTVUITests/GuevenTubeTVUITests/testSearchShowsFixedResultsOffline \
             -destination "id=${{ steps.sim.outputs.udid }}" -resultBundlePath build/tvui.xcresult CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/tvui.log
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: audit-tvOS-UI, path: "build/tvui.xcresult\nbuild/tvui.log", if-no-files-found: ignore }
+  ui-ios-offline:
+    # F4: UI-Test ohne Live-YouTube (Startargument -offlineMock YES, feste Suchtreffer).
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kennungen einsetzen (Repository-Secrets)
+        env:
+          YT_TV_CLIENT_ID: ${{ secrets.YT_TV_CLIENT_ID }}
+          YT_TV_CLIENT_SECRET: ${{ secrets.YT_TV_CLIENT_SECRET }}
+          YT_WEB_API_KEY: ${{ secrets.YT_WEB_API_KEY }}
+        run: sh scripts/inject-secrets.sh
+      - run: brew install xcodegen && xcodegen generate
+      - name: iPhone-Simulator
+        id: sim
+        run: |
+          HAVE=$(xcrun simctl list runtimes | grep -E "^iOS [0-9]" | grep -v unavailable | sed -E "s/^iOS ([0-9.]+).*/\1/" | sort -V | tail -1)
+          BLOCK=$(xcrun simctl list devices available | awk -v rt="-- iOS $HAVE --" '$0 ~ /^-- /{on=($0==rt)} on')
+          UDID=$(echo "$BLOCK" | grep 'iPhone' | grep -m1 -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"; echo "iOS $HAVE (nicht 27) $UDID" >> "$GITHUB_STEP_SUMMARY"
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Offline-UI-Test
+        run: |
+          mkdir -p build
+          xcodebuild test -project GuevenTube.xcodeproj -scheme GuevenTubeUI -only-testing:GuevenTubeUITests/GuevenTubeUITests/testSearchShowsFixedResultsOffline \
+            -destination "id=${{ steps.sim.outputs.udid }}" -resultBundlePath build/uioff.xcresult CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/uioff.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: audit-iOS-UI-offline, path: "build/uioff.xcresult\nbuild/uioff.log", if-no-files-found: ignore }

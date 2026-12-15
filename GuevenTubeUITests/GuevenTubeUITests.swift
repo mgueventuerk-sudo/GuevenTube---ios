@@ -45,6 +45,14 @@ final class GuevenTubeUITests: XCTestCase {
         snap("suche")
     }
 
+    /// Ohne Live-YouTube: Startargument `-offlineMock YES` liefert feste Suchtreffer (OfflineMockTransport).
+    func testSearchShowsFixedResultsOffline() {
+        let app = launch(["-tab", "1", "-offlineMock", "YES", "-screenshotQuery", "egal"])
+        XCTAssertTrue(app.staticTexts["Mock Ergebnis Eins"].waitForExistence(timeout: 30), "Fester Treffer 1 fehlt")
+        XCTAssertTrue(app.staticTexts["Mock Ergebnis Drei"].exists, "Fester Treffer 3 fehlt")
+        snap("suche-offline")
+    }
+
     func testVideoPlaybackStartsWithoutError() {
         let app = launch(["-tab", "0", "-screenshotPlay", "dQw4w9WgXcQ"])
         // „Auflösung X ms · Start Y ms“ erscheint erst, wenn das Video wirklich läuft (readyToPlay).

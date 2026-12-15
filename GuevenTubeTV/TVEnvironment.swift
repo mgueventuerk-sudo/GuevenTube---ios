@@ -45,7 +45,8 @@ final class AppEnvironment: @unchecked Sendable {
             try? fm.createDirectory(at: u, withIntermediateDirectories: true)
             return u
         }
-        let transport = URLSessionTransport()
+        // Startargument `-offlineMock YES` (nur UI-Tests): feste Suchtreffer statt YouTube.
+        let transport: any HTTPTransport = UserDefaults.standard.bool(forKey: "offlineMock") ? OfflineMockTransport() : URLSessionTransport()
         let keychain = KeychainSecretBackend()
         let secrets = BackendSecretStore(backend: keychain)
         let values = DefaultsStringStore()

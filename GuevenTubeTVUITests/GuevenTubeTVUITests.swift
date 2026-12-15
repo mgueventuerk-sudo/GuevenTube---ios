@@ -60,6 +60,12 @@ final class GuevenTubeTVUITests: XCTestCase {
         XCTAssertTrue(any, "Suche zeigt keine Ergebnisse")
     }
 
+    func testSearchShowsFixedResultsOffline() {
+        let app = launch(["-tab", "1", "-appMode", "video", "-offlineMock", "YES", "-screenshotQuery", "egal"])
+        XCTAssertTrue(app.staticTexts["Mock Ergebnis Eins"].waitForExistence(timeout: 30), "Fester Treffer fehlt")
+        snap("tv-suche-offline")
+    }
+
     func testAccountTabShowsSettings() {
         let app = launch(["-tab", "0", "-appMode", "video"])
         XCTAssertTrue(app.buttons["Konto"].waitForExistence(timeout: 30))
