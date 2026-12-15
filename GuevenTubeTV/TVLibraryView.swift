@@ -59,6 +59,9 @@ struct TVLibraryView: View {
                     if continueWatching.isEmpty && watchLater.isEmpty && allSubs.isEmpty && music.favorites.isEmpty && music.playlists.isEmpty {
                         Text("Noch nichts gespeichert. Auf Karten lange drücken: „Später ansehen“.").foregroundStyle(.secondary).tvPage()
                     }
+                    // Audit F3: Die lokale Mediathek liegt auf tvOS in Caches (kein dauerhafter Speicher ohne Signierung/iCloud).
+                    Text("Hinweis: Lokale Abos, Verlauf und Playlists liegen im Zwischenspeicher des Apple TV. tvOS kann ihn bei knappem Speicher leeren. Mit angemeldetem Konto bleiben Abos und Playlists bei YouTube erhalten.")
+                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 80)
                 }
                 .padding(.vertical, 30)
             }
