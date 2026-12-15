@@ -18,7 +18,10 @@ final class AuditFocusTests: XCTestCase {
         for _ in 0..<times { remote.press(b); Thread.sleep(forTimeInterval: 0.5) }
     }
 
-    private func tabBarHasFocus(_ app: XCUIApplication) -> Bool { tabs.contains { app.buttons[$0].hasFocus } }
+    /// Die obere Leiste hat zwei Zeilen: Welt (Video | Musik) über den Reitern; beide gelten als „oben“.
+    private func tabBarHasFocus(_ app: XCUIApplication) -> Bool {
+        tabs.contains { app.buttons[$0].hasFocus } || app.buttons["Video"].firstMatch.hasFocus || app.buttons["Musik"].firstMatch.hasFocus
+    }
 
     /// Runter in den Inhalt und wieder hinauf: der Fokus muss zur oberen Leiste zurückfinden (keine Falle).
     private func assertNoTrap(tab: Int, name: String) {

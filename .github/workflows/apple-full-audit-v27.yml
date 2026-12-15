@@ -5,6 +5,10 @@ name: Apple Full Audit (iOS/tvOS 27 Gate)
 on:
   push: { branches: [audit/full-ios27-tvos27-verification] }
   workflow_dispatch:
+# Ohne explizite Shell läuft `run` ohne pipefail: ein Fehler vor `| tee` würde den Schritt grün lassen (im Lauf 49592352900 sichtbar geworden).
+defaults:
+  run:
+    shell: bash
 jobs:
   core:
     runs-on: macos-26
