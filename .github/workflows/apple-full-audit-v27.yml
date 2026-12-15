@@ -20,13 +20,20 @@ jobs:
           YT_TV_CLIENT_SECRET: ${{ secrets.YT_TV_CLIENT_SECRET }}
           YT_WEB_API_KEY: ${{ secrets.YT_WEB_API_KEY }}
         run: sh scripts/inject-secrets.sh
-      - name: GuevenCore-Tests mit Abdeckung
+      - name: GuevenCore-Tests (ohne Abdeckung, blockierend)
         run: |
-          swift test --package-path Packages/GuevenCore --enable-code-coverage 2>&1 | tee build-core.log
-          echo "### Core (swift test)" >> "$GITHUB_STEP_SUMMARY"
+          swift test --package-path Packages/GuevenCore 2>&1 | tee build-core.log
+          echo "### Core (swift test, ohne Abdeckung)" >> "$GITHUB_STEP_SUMMARY"
           grep -E "Executed [0-9]+ tests" build-core.log | tail -1 >> "$GITHUB_STEP_SUMMARY" || true
+      - name: GuevenCore-Tests mit Abdeckung (Diagnose; Absturz in SponsorBlockClientTests mit Abdeckung auf macos-26, Läufe 49594942867)
+        continue-on-error: true
+        run: |
+          swift test --package-path Packages/GuevenCore --enable-code-coverage 2>&1 | tee build-core-cov.log
           J=$(swift test --package-path Packages/GuevenCore --show-codecov-path)
           python3 scripts/coverage_report.py core "$J" 0 >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: audit-core-logs, path: "build-core*.log", if-no-files-found: ignore }
   platform:
     strategy:
       fail-fast: false
