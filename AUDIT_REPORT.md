@@ -66,6 +66,18 @@ Alle Zahlen stammen aus echten GitHub-Actions-Läufen. Nicht Gemessenes ist ausd
 
 **Zu F6 (Korrektur eines Tests):** Die vier Fokus-Tests schlugen anfangs fehl (Lauf 49592352900, `AuditFocusTests.swift:28`). Ich habe die Prüfung angepasst, weil die obere Leiste zwei Zeilen hat (Video|Musik über den Reitern, vgl. vorhandenen Test `GuevenTubeTVUITests.swift:36`). Das ist eine Testkorrektur, kein App-Fix. Lauf 49594942867: 6/6 grün. Ob zuvor wirklich der Fokus auf der Welt-Leiste lag, habe ich nicht separat belegt.
 
+### Status der Befunde (Entscheidung des Inhabers: F1–F4 und F7 bleiben offen, Stand wird nach `main` übernommen)
+
+| ID | Status |
+|---|---|
+| F1 | offen; Diagnose-Schritte (Einzellauf `SponsorBlockClientTests` mit Abdeckung, `.ips`-Sicherung) im Workflow, Ergebnis nicht ausgewertet |
+| F2 | offen (bewusste Entscheidung, keine Rotation) |
+| F3 | offen |
+| F4 | offen |
+| F5 | behoben: `PlayerManager.deinit` entfernt die Remote-Command-Targets; Lauf 49612785128 grün; kein eigener Test möglich |
+| F6 | behoben in Audit-Workflow und `ios.yml` (`shell: bash` mit pipefail); das Coverage-Gate in `ios.yml` kann jetzt erstmals wirklich rot werden |
+| F7 | offen (Xcode-27-Runner fehlt) |
+
 ## 4. Simulator vs. echte Hardware
 
 **Auf GitHub (Simulator 26.5) automatisiert verifiziert:** Core-Logik (479 Tests), Player-Zustandsautomat und Teardown, Moduswechsel-Zustand, HTTP-Fehlerverhalten, Parser-Robustheit, tvOS-Fokus-Wege in 4 Reitern, Zufalls-Tastenstress.
