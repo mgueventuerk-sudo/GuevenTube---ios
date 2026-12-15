@@ -87,6 +87,7 @@ final class PlayerManager: ObservableObject {
 
     deinit {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
+        for (command, target) in remoteTargets { command.removeTarget(target) }
     }
 
     // MARK: Steuerung

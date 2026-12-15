@@ -12,6 +12,10 @@ on:
         description: "Release: Tag auf main setzen und Release veröffentlichen (z. B. v0.1.0); leer = kein Release"
         type: string
         default: ""
+# Ohne explizite Shell läuft `run` ohne pipefail: `python3 … | tee` würde ein verfehltes Abdeckungs-Gate (CORE_MIN) grün lassen.
+defaults:
+  run:
+    shell: bash
 jobs:
   build:
     runs-on: macos-26

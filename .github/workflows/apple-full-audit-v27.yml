@@ -31,9 +31,15 @@ jobs:
           swift test --package-path Packages/GuevenCore --enable-code-coverage 2>&1 | tee build-core-cov.log
           J=$(swift test --package-path Packages/GuevenCore --show-codecov-path)
           python3 scripts/coverage_report.py core "$J" 0 >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Eingrenzung F1 - nur SponsorBlockClientTests mit Abdeckung
+        continue-on-error: true
+        run: swift test --package-path Packages/GuevenCore --enable-code-coverage --filter SponsorBlockClientTests 2>&1 | tee build-core-sb.log
+      - name: Absturzberichte sichern
+        if: always()
+        run: mkdir -p crash && cp ~/Library/Logs/DiagnosticReports/*.ips crash/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: audit-core-logs, path: "build-core*.log", if-no-files-found: ignore }
+        with: { name: audit-core-logs, path: "build-core*.log\ncrash", if-no-files-found: ignore }
   platform:
     strategy:
       fail-fast: false
