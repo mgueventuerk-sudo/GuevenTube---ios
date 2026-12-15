@@ -23,7 +23,7 @@ final class GuevenTubeTVUITests: XCTestCase {
 
     func testTopBarsExistAndStartIsFocused() {
         let app = launch(["-tab", "0", "-appMode", "video"])
-        for t in ["Video", "Musik", "Start", "Suche", "Mediathek", "Konto"] {
+        for t in ["Video", "Musik", "Start", "Suche", "Abos", "Mediathek", "Konto"] {
             XCTAssertTrue(app.buttons[t].waitForExistence(timeout: 30), "\(t) fehlt in der oberen Leiste")
         }
         XCTAssertTrue(app.buttons["Start"].hasFocus, "Start-Reiter hat zu Beginn keinen Fokus")
@@ -46,9 +46,10 @@ final class GuevenTubeTVUITests: XCTestCase {
         let app = launch(["-tab", "0", "-appMode", "video"])
         XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 30))
         press(.right); XCTAssertTrue(app.buttons["Suche"].hasFocus, "Fokus: Start → Suche")
-        press(.right); XCTAssertTrue(app.buttons["Mediathek"].hasFocus, "Fokus: Suche → Mediathek")
+        press(.right); XCTAssertTrue(app.buttons["Abos"].hasFocus, "Fokus: Suche → Abos")
+        press(.right); XCTAssertTrue(app.buttons["Mediathek"].hasFocus, "Fokus: Abos → Mediathek")
         press(.right); XCTAssertTrue(app.buttons["Konto"].hasFocus, "Fokus: Mediathek → Konto")
-        press(.left, 3); XCTAssertTrue(app.buttons["Start"].hasFocus, "Fokus: zurück auf Start")
+        press(.left, 4); XCTAssertTrue(app.buttons["Start"].hasFocus, "Fokus: zurück auf Start")
     }
 
     func testSearchShowsResults() {
@@ -62,7 +63,7 @@ final class GuevenTubeTVUITests: XCTestCase {
     func testAccountTabShowsSettings() {
         let app = launch(["-tab", "0", "-appMode", "video"])
         XCTAssertTrue(app.buttons["Konto"].waitForExistence(timeout: 30))
-        press(.right, 3)
+        press(.right, 4)
         XCTAssertTrue(app.buttons["Konto"].hasFocus, "Fokus erreicht Konto nicht")
         XCTAssertTrue(app.staticTexts["Kindermodus"].waitForExistence(timeout: 10), "Konto-Seite zeigt Einstellungen nicht")
         snap("tv-konto")

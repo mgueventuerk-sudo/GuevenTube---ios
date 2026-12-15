@@ -14,7 +14,7 @@ struct TVTopBars: View {
     @Binding var tab: Int
     var focus: FocusState<TVTopFocus?>.Binding
     private let tabs: [(id: Int, title: String, icon: String)] = [
-        (0, "Start", "house"), (1, "Suche", "magnifyingglass"), (3, "Mediathek", "books.vertical"), (4, "Konto", "person.crop.circle")]
+        (0, "Start", "house"), (1, "Suche", "magnifyingglass"), (2, "Abos", "play.square.stack"), (3, "Mediathek", "books.vertical"), (4, "Konto", "person.crop.circle")]
 
     var body: some View {
         VStack(spacing: 14) {
@@ -94,6 +94,7 @@ struct TVRootView: View {
         switch id {
         case 0: if world == "music" { TVMusicView().id("music") } else { TVHomeView().id("video") }
         case 1: TVSearchView()
+        case 2: TVSubscriptionsView()
         case 3: TVLibraryView()
         default: TVAccountView()
         }
@@ -103,7 +104,7 @@ struct TVRootView: View {
         VStack(spacing: 0) {
             TVTopBars(world: $world, tab: $tab, focus: $topFocus)
             ZStack {
-                ForEach([0, 1, 3, 4], id: \.self) { id in
+                ForEach([0, 1, 2, 3, 4], id: \.self) { id in
                     if visited.contains(id) || tab == id {
                         page(id)
                             .opacity(tab == id ? 1 : 0)

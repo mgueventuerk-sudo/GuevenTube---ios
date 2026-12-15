@@ -4,7 +4,7 @@ import XCTest
 final class AuditFocusTests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
     private let remote = XCUIRemote.shared
-    private let tabs = ["Start", "Suche", "Mediathek", "Konto"]
+    private let tabs = ["Start", "Suche", "Abos", "Mediathek", "Konto"]
 
     private func launch(tab: Int) -> XCUIApplication {
         let app = XCUIApplication()
@@ -34,6 +34,7 @@ final class AuditFocusTests: XCTestCase {
 
     func testNoFocusTrapOnStart() { assertNoTrap(tab: 0, name: "Start") }
     func testNoFocusTrapOnSearch() { assertNoTrap(tab: 1, name: "Suche") }
+    func testNoFocusTrapOnSubscriptions() { assertNoTrap(tab: 2, name: "Abos") }
     func testNoFocusTrapOnLibrary() { assertNoTrap(tab: 3, name: "Mediathek") }
     func testNoFocusTrapOnAccount() { assertNoTrap(tab: 4, name: "Konto") }
 
