@@ -34,6 +34,12 @@ jobs:
       - name: Eingrenzung F1 - nur SponsorBlockClientTests mit Abdeckung
         continue-on-error: true
         run: swift test --package-path Packages/GuevenCore --enable-code-coverage --filter SponsorBlockClientTests 2>&1 | tee build-core-sb.log
+      - name: Eingrenzung F1 - nur StreamResolverTests mit Abdeckung
+        continue-on-error: true
+        run: swift test --package-path Packages/GuevenCore --enable-code-coverage --filter StreamResolverTests 2>&1 | tee build-core-sr.log
+      - name: Eingrenzung F1 - nur testAccountRoutesComeFirstForOAuthProfiles mit Abdeckung
+        continue-on-error: true
+        run: swift test --package-path Packages/GuevenCore --enable-code-coverage --filter StreamResolverTests/testAccountRoutesComeFirstForOAuthProfiles 2>&1 | tee build-core-sr1.log
       - name: Absturzberichte sichern
         if: always()
         run: mkdir -p crash && cp ~/Library/Logs/DiagnosticReports/*.ips crash/ 2>/dev/null || true
