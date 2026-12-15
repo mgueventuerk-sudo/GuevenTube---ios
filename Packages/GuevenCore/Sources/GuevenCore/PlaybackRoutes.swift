@@ -166,22 +166,23 @@ func firstSuccessfulRoute<T: Sendable>(
         result = try await withThrowingTaskGroup(of: RaceEvent<T>.self) { group in
             var started = 0
             var pending = 0
-            func startNext() {
+            // Kein einfangendes lokales func und kein return in der Schleife: Beides ließ die
+            // Coverage-Instrumentierung (Xcode 26.6) mit "freed pointer was not the last allocation" abstürzen.
+            func startNext(_ group: inout ThrowingTaskGroup<RaceEvent<T>, Error>, _ started: inout Int, _ pending: inout Int) {
                 let i = started
                 started += 1
                 pending += 1
                 group.addTask { .done(try await attempt(i)) }
                 if i + 1 < count { group.addTask { try await sleepMs(hedgeDelayMs); return .tick(i) } }
             }
-            startNext()
+            startNext(&group, &started, &pending)
             var winner: T?
-            while let event = try await group.next() {
+            while winner == nil, let event = try await group.next() {
                 switch event {
-                case .tick(let i): if started == i + 1 && started < count { startNext() }
+                case .tick(let i): if started == i + 1 && started < count { startNext(&group, &started, &pending) }
                 case .done(let value):
                     pending -= 1
-                    if let value { winner = value; group.cancelAll(); return winner }
-                    if started < count { startNext() }
+                    if let value { winner = value } else if started < count { startNext(&group, &started, &pending) }
                 }
                 if pending == 0 && started == count { break }
             }
