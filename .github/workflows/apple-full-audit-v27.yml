@@ -75,6 +75,7 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
       - name: Build, Unit- und Integrationstests (Abdeckung an)
         run: |
+          mkdir -p build
           xcodebuild test -project GuevenTube.xcodeproj -scheme ${{ matrix.scheme }} \
             -destination "id=${{ steps.sim.outputs.udid }}" -enableCodeCoverage YES \
             -resultBundlePath build/${{ matrix.name }}.xcresult CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/${{ matrix.name }}.log
