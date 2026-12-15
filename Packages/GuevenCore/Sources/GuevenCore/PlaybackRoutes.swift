@@ -88,8 +88,11 @@ func withTimeoutOrNil<T: Sendable>(ms: Int64, sleepMs: @escaping @Sendable (Int6
     return try await withThrowingTaskGroup(of: T?.self) { group in
         group.addTask { try await op() }
         group.addTask { try await sleepMs(ms); return nil }
-        defer { group.cancelAll() }
-        return try await group.next() ?? nil
+        // Kein defer: Mit Abdeckung (Xcode 26.6) stürzte "defer + return" im Task-Group-Closure ab
+        // ("freed pointer was not the last allocation", Audit F1).
+        let first = try await group.next() ?? nil
+        group.cancelAll()
+        return first
     }
 }
 
@@ -166,23 +169,22 @@ func firstSuccessfulRoute<T: Sendable>(
         result = try await withThrowingTaskGroup(of: RaceEvent<T>.self) { group in
             var started = 0
             var pending = 0
-            // Kein einfangendes lokales func und kein return in der Schleife: Beides ließ die
-            // Coverage-Instrumentierung (Xcode 26.6) mit "freed pointer was not the last allocation" abstürzen.
-            func startNext(_ group: inout ThrowingTaskGroup<RaceEvent<T>, Error>, _ started: inout Int, _ pending: inout Int) {
+            func startNext() {
                 let i = started
                 started += 1
                 pending += 1
                 group.addTask { .done(try await attempt(i)) }
                 if i + 1 < count { group.addTask { try await sleepMs(hedgeDelayMs); return .tick(i) } }
             }
-            startNext(&group, &started, &pending)
+            startNext()
             var winner: T?
-            while winner == nil, let event = try await group.next() {
+            while let event = try await group.next() {
                 switch event {
-                case .tick(let i): if started == i + 1 && started < count { startNext(&group, &started, &pending) }
+                case .tick(let i): if started == i + 1 && started < count { startNext() }
                 case .done(let value):
                     pending -= 1
-                    if let value { winner = value } else if started < count { startNext(&group, &started, &pending) }
+                    if let value { winner = value; group.cancelAll(); return winner }
+                    if started < count { startNext() }
                 }
                 if pending == 0 && started == count { break }
             }
