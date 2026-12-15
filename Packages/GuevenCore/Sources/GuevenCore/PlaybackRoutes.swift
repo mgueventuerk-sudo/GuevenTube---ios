@@ -88,11 +88,8 @@ func withTimeoutOrNil<T: Sendable>(ms: Int64, sleepMs: @escaping @Sendable (Int6
     return try await withThrowingTaskGroup(of: T?.self) { group in
         group.addTask { try await op() }
         group.addTask { try await sleepMs(ms); return nil }
-        // Kein defer: Mit Abdeckung (Xcode 26.6) stürzte "defer + return" im Task-Group-Closure ab
-        // ("freed pointer was not the last allocation", Audit F1).
-        let first = try await group.next() ?? nil
-        group.cancelAll()
-        return first
+        defer { group.cancelAll() }
+        return try await group.next() ?? nil
     }
 }
 

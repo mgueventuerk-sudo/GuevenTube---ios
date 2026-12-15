@@ -56,7 +56,7 @@ Alle Zahlen stammen aus echten GitHub-Actions-Läufen. Nicht Gemessenes ist ausd
 
 | ID | Stufe | Plattform | Ort | Beleg | Ursache / Vorschlag |
 |---|---|---|---|---|---|
-| F1 | MEDIUM | CI/Core (macos-26) | `Packages/GuevenCore/Tests/GuevenCoreTests/SponsorBlockAndDownloadTests.swift:92` | Signal 6 im Test `testStaleCacheRefetchesAndFallsBackToStaleOnFailure` bei `swift test --enable-code-coverage` auf Xcode 26.6: Jobs 152722233742, 152741557615, 152742628196 (3 von 3). Ohne Abdeckung: 479 Tests, 0 Fehler (Job 152742628196). | Ursache **unbekannt**. Zuordnung zum Test ist unsicher, weil die Log-Ausgabe verschachtelt ist (der nächste gestartete Test war `StreamResolverTests`). Auf macos-15 mit Abdeckung kein Absturz bekannt (`coverage-core`, `ios.yml`). Vorschlag: Absturzbericht (`.ips`) als Artefakt sichern und mit `--no-parallel` eingrenzen. |
+| F1 | MEDIUM | CI/Toolchain (macos-26, Xcode 26.6) | `swift test --enable-code-coverage` | Signal 6 "freed pointer was not the last allocation" mit Abdeckung auf Xcode 26.6. Die erste Zuordnung zu `SponsorBlockClientTests` war falsch (verschachtelte Log-Ausgabe). Einzelläufe in Run 49634386855/49636352052/49638451585: `StreamResolverTests/testAccountRoutesComeFirstForOAuthProfiles` und `…/testSabrOnlyResponseIsReportedAsSabrKind` stürzen jeweils allein ab; `SponsorBlockClientTests` allein läuft grün. Ohne Abdeckung: 479 Tests, 0 Fehler. | Ursache: Laufzeitfehler der Swift-Task-Allokation mit Abdeckungs-Instrumentierung im Resolver-Pfad [wahrscheinlich Compiler-/Toolchain-Fehler, nicht belegt]. Zwei Umbau-Versuche in `PlaybackRoutes.swift` (Race ohne lokale Funktion; `withTimeoutOrNil` ohne `defer`) halfen nicht und wurden zurückgenommen. Das blockierende Abdeckungs-Gate (`coverage-core`, `ios.yml`) läuft auf macos-15 und ist grün. |
 | F2 | HIGH | iOS, tvOS | `scripts/inject-secrets.sh`, `GuevenCore/BuildSecrets.swift` | Release-IPAs enthalten `YT_TV_CLIENT_SECRET`, `YT_WEB_API_KEY` in öffentlichem Repo | Bewusste Entscheidung des Inhabers; Risiko bleibt Missbrauch/Sperre der Kennungen. Vorschlag: Rotation oder Proxy. |
 | F3 | MEDIUM | tvOS | `GuevenTubeTV/TVEnvironment.swift:42` | Bibliothek liegt in `cachesDirectory` | tvOS darf Caches löschen; Bibliothek/Verlauf kann ohne Warnung verschwinden. tvOS erlaubt keine dauerhafte lokale Ablage; Vorschlag: iCloud-Key-Value/CloudKit oder Hinweis in der UI. |
 | F4 | MEDIUM | iOS, tvOS | `.github/workflows/ios.yml` (Kommentar „Netz: echtes YouTube", Jobs `ui-ios`, `ui-tvos`), `GuevenTubeUITests/GuevenTubeUITests.swift:42-60`, `GuevenTubeTVUITests/GuevenTubeTVUITests.swift:54` | Vorhandene UI-Tests (Suche, Video-/Musikwiedergabe) benötigen Live-YouTube | Verstößt gegen die Regel „kein Live-Netz in CI". Deshalb nicht im Audit-Workflow. Vorschlag: Mock-Server per Startargument, Fixtures. |
@@ -70,7 +70,7 @@ Alle Zahlen stammen aus echten GitHub-Actions-Läufen. Nicht Gemessenes ist ausd
 
 | ID | Status |
 |---|---|
-| F1 | offen; Diagnose-Schritte (Einzellauf `SponsorBlockClientTests` mit Abdeckung, `.ips`-Sicherung) im Workflow, Ergebnis nicht ausgewertet |
+| F1 | Ursache eingegrenzt (Toolchain, Resolver-Tests mit Abdeckung auf Xcode 26.6), kein App-Fehler belegt; Umgehung: Abdeckungs-Gate bleibt auf macos-15, Audit-Lauf zeigt Abdeckungs-Schritt als Diagnose. Compiler-Meldung an Apple (Feedback) offen |
 | F2 | offen (bewusste Entscheidung, keine Rotation) |
 | F3 | offen |
 | F4 | offen |

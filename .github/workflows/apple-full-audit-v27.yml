@@ -25,24 +25,12 @@ jobs:
           swift test --package-path Packages/GuevenCore 2>&1 | tee build-core.log
           echo "### Core (swift test, ohne Abdeckung)" >> "$GITHUB_STEP_SUMMARY"
           grep -E "Executed [0-9]+ tests" build-core.log | tail -1 >> "$GITHUB_STEP_SUMMARY" || true
-      - name: GuevenCore-Tests mit Abdeckung (Diagnose; Absturz in SponsorBlockClientTests mit Abdeckung auf macos-26, Läufe 49594942867)
+      - name: GuevenCore-Tests mit Abdeckung (Diagnose; F1: Toolchain-Absturz mit Abdeckung auf macos-26/Xcode 26.6, Abdeckungs-Gate läuft in ios.yml auf macos-15)
         continue-on-error: true
         run: |
           swift test --package-path Packages/GuevenCore --enable-code-coverage 2>&1 | tee build-core-cov.log
           J=$(swift test --package-path Packages/GuevenCore --show-codecov-path)
           python3 scripts/coverage_report.py core "$J" 0 >> "$GITHUB_STEP_SUMMARY" || true
-      - name: Eingrenzung F1 - nur SponsorBlockClientTests mit Abdeckung
-        continue-on-error: true
-        run: swift test --package-path Packages/GuevenCore --enable-code-coverage --filter SponsorBlockClientTests 2>&1 | tee build-core-sb.log
-      - name: Eingrenzung F1 - nur StreamResolverTests mit Abdeckung
-        continue-on-error: true
-        run: swift test --package-path Packages/GuevenCore --enable-code-coverage --filter StreamResolverTests 2>&1 | tee build-core-sr.log
-      - name: Eingrenzung F1 - nur testAccountRoutesComeFirstForOAuthProfiles mit Abdeckung
-        continue-on-error: true
-        run: swift test --package-path Packages/GuevenCore --enable-code-coverage --filter StreamResolverTests/testAccountRoutesComeFirstForOAuthProfiles 2>&1 | tee build-core-sr1.log
-      - name: Eingrenzung F1 - testSabrOnlyResponseIsReportedAsSabrKind mit Abdeckung
-        continue-on-error: true
-        run: swift test --package-path Packages/GuevenCore --enable-code-coverage --filter StreamResolverTests/testSabrOnlyResponseIsReportedAsSabrKind 2>&1 | tee build-core-sr2.log
       - name: Absturzberichte sichern
         if: always()
         run: mkdir -p crash && cp ~/Library/Logs/DiagnosticReports/*.ips crash/ 2>/dev/null || true
