@@ -26,6 +26,8 @@ struct TVChannelView: View {
                 ForEach(Array(shelves.enumerated()), id: \.offset) { _, s in TVShelfRow(title: s.title, items: s.items) }
             }
         }
+        // fullScreenCover ist auf tvOS durchsichtig: ohne eigenen Hintergrund scheint die Seite darunter (Abos, Leiste) durch.
+        .background(TVBackdrop())
         .overlay { if loading && shelves.isEmpty { ProgressView() } }
         .onExitCommand { app.channelRoute = nil }
         .task {
