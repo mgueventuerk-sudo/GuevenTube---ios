@@ -139,9 +139,40 @@ final class MusicModel: ObservableObject {
     private var generation = 0
     private var continuationEndpoint = "search"
 
+    /// Startseite nach Geschmack: 1. persönliche Startseite des Kontos (YouTube Music), 2. sonst Mixe aus den eigenen Lieblingssongs,
+    /// 3. nur ohne beides die allgemeine Startseite (Standardvorschläge von YouTube Music).
     func loadHome() async {
         searchQuery = ""
-        await load(endpoint: "browse") { try await self.musicCall("browse", [("browseId", .string("FEmusic_home"))]) }
+        await reloadFavorites()
+        let service = app.env.innerTube
+        let home: [(String, JSON)] = [("browseId", .string("FEmusic_home"))]
+        let hasAccount = await service.hasAccount()
+        if hasAccount {
+            let accepted = AcceptedFlag()
+            await load(endpoint: "browse") { try await service.music("browse", withAccount: true, accountAccepted: { accepted.value = $0 }, payload: home) }
+            if accepted.value, !sections.isEmpty { return }
+        }
+        let gen = generation
+        if !hasAccount { loading = true }
+        let personal = await personalSections()
+        if !hasAccount { loading = false }
+        guard gen == generation, searchQuery.isEmpty else { return }
+        if let personal { generation += 1; sections = personal; continuation = nil; error = nil }
+        else if !hasAccount { await load(endpoint: "browse") { try await self.musicCall("browse", home) } }
+    }
+
+    /// Radio-Titel (`RDAMVM<id>`) von bis zu drei zufälligen Lieblingssongs; `nil` ohne Lieblingssongs oder ohne Treffer.
+    private func personalSections() async -> [MusicSection]? {
+        let seeds = Array(favorites.shuffled().prefix(3))
+        guard !seeds.isEmpty else { return nil }
+        var radios: [[MusicSong]] = []
+        for seed in seeds {
+            let json = try? await musicCall("next", [("videoId", .string(seed.videoId)), ("playlistId", .string("RDAMVM\(seed.videoId)")),
+                                                      ("isAudioOnly", .bool(true))])
+            radios.append(json.map { MusicParser.parseQueue($0).songs } ?? [])
+        }
+        let out = MusicRecommendations.sections(seeds: seeds, radios: radios, excluding: favoriteIds)
+        return out.isEmpty ? nil : out
     }
 
     func search(_ q: String) async {
