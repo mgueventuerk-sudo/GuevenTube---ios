@@ -43,6 +43,12 @@ struct TVPlayerView: View {
     @EnvironmentObject var music: MusicModel
 
     private var isMusic: Bool { app.isMusicPlayback(of: music.queue.current?.videoId) }
+    /// Auflösungsfehler oder abgelehnter Strom (wie auf dem iPhone); sonst blieb der Player ohne Hinweis bei 0:00 stehen.
+    private var failureText: String? {
+        if let e = app.playbackError { return e }
+        if case .failed(let m) = player.state { return m }
+        return nil
+    }
 
     var body: some View {
         ZStack {
@@ -51,9 +57,9 @@ struct TVPlayerView: View {
             else {
                 TVAVPlayer(player: player, skipTitle: app.skipPrompt.map { "\($0.category.displayName) überspringen" }, onSkip: { app.skipPrompted() }).ignoresSafeArea()
             }
-            if let e = app.playbackError {
+            if let e = failureText {
                 VStack(spacing: 20) {
-                    Text(e).font(.title3).multilineTextAlignment(.center)
+                    Text(e).font(.callout).lineLimit(14).multilineTextAlignment(.center)
                     HStack {
                         Button("Neu auflösen") { app.reresolve(force: true) }
                         Button("Schließen") { app.showPlayer = false }

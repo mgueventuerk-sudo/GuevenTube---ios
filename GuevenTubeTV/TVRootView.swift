@@ -21,14 +21,16 @@ struct TVTopBars: View {
             HStack(spacing: 20) {
                 worldChip("Video", tag: "video", icon: "play.rectangle.fill")
                 worldChip("Musik", tag: "music", icon: "music.note")
-            }.frame(maxWidth: .infinity).focusSection()
+            }
+            .frame(maxWidth: .infinity)
+            // Läuft etwas im Hintergrund, sitzt der Mini-Player rechts in der Weltzeile (dort ist Platz; in der Reiterzeile
+            // lag er über „Konto“): zwei Hoch-Drücke aus dem Inhalt, dann nach rechts. Unten musste man durch die ganze Liste.
+            .overlay(alignment: .trailing) { TVMiniPlayer().padding(.trailing, 60) }
+            .focusSection()
             HStack(spacing: 20) {
                 ForEach(tabs, id: \.id) { t in tabChip(t.id, t.title, t.icon) }
             }
             .frame(maxWidth: .infinity)
-            // Läuft etwas im Hintergrund, sitzt der Mini-Player rechts in der Reiterzeile: ein Hoch-Druck aus dem Inhalt,
-            // dann nach rechts. Unten musste man dafür durch die ganze Liste.
-            .overlay(alignment: .trailing) { TVMiniPlayer().padding(.trailing, 60) }
             .focusSection()
         }
         .frame(maxWidth: .infinity)
