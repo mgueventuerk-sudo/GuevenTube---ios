@@ -83,6 +83,7 @@ struct VideoRow: View {
             Button("Beim Fernseher einreihen", systemImage: "text.badge.plus") { link.addToQueue(item) }
         }
         Button("Später ansehen", systemImage: "clock") { Task { await AppEnvironment.shared.library.addToWatchLater(item) } }
+        if let url = ShareURL.video(item.videoId) { ShareLink(item: url) { Label("Link teilen", systemImage: "square.and.arrow.up") } }
         DownloadQualityMenu { downloads.enqueue(item, quality: $0) }
         if let id = item.channelId, let name = item.channelName {
             Button("Kanal „\(name)“ öffnen", systemImage: "person.crop.circle") { app.channelRoute = ChannelRef(channelId: id, name: name) }

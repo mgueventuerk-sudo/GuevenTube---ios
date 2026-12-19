@@ -189,6 +189,9 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
                 }
                 ChipButton(title: "Anderer Weg", systemImage: "arrow.triangle.branch", action: actions.showAlternatives)
                 ChipButton(title: "Später ansehen", systemImage: "clock", action: actions.watchLater)
+                if let url = ShareURL.video(video.videoId) {
+                    ShareLink(item: url) { ChipLabel(title: "Teilen", systemImage: "square.and.arrow.up") }.frame(minHeight: GT.Metric.touch)
+                }
                 playlistMenu
                 downloadMenu
                 if hasCaptions { ChipButton(title: "Transkript", systemImage: "text.alignleft", action: actions.showTranscript) }

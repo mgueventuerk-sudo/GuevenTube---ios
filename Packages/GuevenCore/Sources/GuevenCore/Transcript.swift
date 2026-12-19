@@ -28,6 +28,11 @@ public enum Transcript {
         return c.url
     }
 
+    /// Gesamter Text ohne Zeitmarken, eine Zeile pro Untertitel (zum Kopieren).
+    public static func plainText(_ lines: [TranscriptLine]) -> String {
+        lines.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
     public static func search(_ lines: [TranscriptLine], _ query: String) -> [TranscriptLine] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard needle.utf16.count >= 2 else { return [] }

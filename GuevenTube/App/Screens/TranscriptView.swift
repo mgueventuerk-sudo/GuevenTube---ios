@@ -9,6 +9,7 @@ struct TranscriptView: View {
     @State private var query = ""
     @State private var loading = false
     @State private var error: String?
+    @State private var copied = false
 
     private var shown: [TranscriptLine] { query.trimmingCharacters(in: .whitespaces).count >= 2 ? Transcript.search(lines, query) : lines }
 
@@ -31,8 +32,22 @@ struct TranscriptView: View {
             .navigationTitle("Transkript")
             .navigationBarTitleDisplayMode(.inline)
             .doneToolbar { dismiss() }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { copyAll() } label: { Label(copied ? "Kopiert" : "Alles kopieren", systemImage: copied ? "checkmark" : "doc.on.doc") }
+                        .disabled(lines.isEmpty)
+                        .accessibilityLabel("Transkript kopieren")
+                }
+            }
             .task { await load() }
         }
+    }
+
+    private func copyAll() {
+        UIPasteboard.general.string = Transcript.plainText(lines)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        copied = true
+        Task { try? await Task.sleep(nanoseconds: 2_000_000_000); copied = false }
     }
 
     private func load() async {

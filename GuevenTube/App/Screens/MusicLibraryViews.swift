@@ -12,6 +12,7 @@ struct SongQueueActions: View {
             if music.playlists.isEmpty { Text("Noch keine Playlist (Mediathek → Musik)") }
             ForEach(music.playlists, id: \.id) { p in Button(p.name) { music.add(song, toPlaylist: p.id) } }
         } label: { Label("Zu Playlist hinzufügen", systemImage: "text.badge.plus") }
+        if let url = ShareURL.music(song.videoId) { ShareLink(item: url) { Label("Link teilen", systemImage: "square.and.arrow.up") } }
     }
 }
 
