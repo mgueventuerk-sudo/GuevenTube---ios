@@ -44,7 +44,14 @@ final class AppModel: ObservableObject {
     /// Läuft gerade nur der Ton (Musik oder „Nur Ton“ im Video-Player)?
     @Published private(set) var lastAudioOnly = false
 
+    private var keepAwakeObserver: AnyCancellable?
+
     init() {
+        // Läuft ein Video (nicht nur Ton), darf der Bildschirm nicht dunkel werden oder sperren (iPhone) bzw. der Bildschirmschoner nicht starten (Apple TV).
+        keepAwakeObserver = Publishers.CombineLatest(player.$state.removeDuplicates(), $lastAudioOnly.removeDuplicates())
+            .map { state, audioOnly in state == .playing && !audioOnly }
+            .removeDuplicates()
+            .sink { UIApplication.shared.isIdleTimerDisabled = $0 }
         player.onRouteRejected = { [weak self] label, _ in self?.retryWithNextRoute(label) ?? false }
         player.onPosition = { [weak self] ms in self?.handleSkip(ms) }
         endObserver = player.$state.removeDuplicates().sink { [weak self] state in
