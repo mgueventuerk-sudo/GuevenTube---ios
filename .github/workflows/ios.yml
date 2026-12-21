@@ -13,6 +13,9 @@ on:
         type: string
         default: ""
 # Ohne explizite Shell läuft `run` ohne pipefail: `python3 … | tee` würde ein verfehltes Abdeckungs-Gate (CORE_MIN) grün lassen.
+# Standard nur lesend; Jobs, die schreiben (Release), erhöhen ihre Rechte selbst.
+permissions:
+  contents: read
 defaults:
   run:
     shell: bash

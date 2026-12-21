@@ -177,11 +177,14 @@ final class AppModel: ObservableObject {
         // Abkühlzeit: wiederholtes Tippen darf keine Anfragewelle (Bot-Muster) auslösen.
         guard let item = current, force || Date().timeIntervalSince(lastReresolve) > 30 else { playbackError = playbackError ?? "Bitte kurz warten (30 s) vor dem nächsten Neu-Auflösen."; return }
         lastReresolve = Date()
-        let pos = player.positionMs, audioOnly = lastAudioOnly, show = showPlayer
+        let pos = player.positionMs, audioOnly = lastAudioOnly, show = showPlayer, auto = autoplayAllowed
         Task { [weak self] in
             guard let self else { return }
             await env.resolver.invalidate(item.videoId)
+            // Inzwischen geschlossen oder anderes Video gestartet: nicht das alte wieder anwerfen.
+            guard current?.videoId == item.videoId else { return }
             play(item, audioOnly: audioOnly, showPlayer: show, keepQueue: true, startAtMs: pos)
+            autoplayAllowed = auto
         }
     }
 
@@ -201,6 +204,7 @@ final class AppModel: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             await env.resolver.rejectRoute(videoId: item.videoId, routeLabel: routeLabel)
+            guard current?.videoId == item.videoId else { return }
             play(item, audioOnly: audioOnly, showPlayer: show, keepQueue: true, isRouteRetry: true)
         }
         return true

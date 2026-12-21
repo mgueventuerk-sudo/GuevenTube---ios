@@ -39,6 +39,8 @@ public actor EJSChallengeSolver: ChallengeSolving {
 
     private var engine: JSEngine?
     private var loadedPlayerId: String?
+    /// Die geladene Analyse stammt von der Platte: scheitert eine Lösung damit, wird die Datei verworfen.
+    private var loadedFromDisk = false
     private var lastError: String?
     private var lastLoadMs: Int64?
     private var cache = SolutionCache(capacity: EJSChallengeSolver.cacheSize)
@@ -91,15 +93,31 @@ public actor EJSChallengeSolver: ChallengeSolving {
     // MARK: Ablauf
 
     /// Eine Lösung zur Zeit (wie der Mutex in Android). Aufrufer reihen sich ein.
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var waiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
 
+    /// Wartende lassen sich abbrechen (Zeitlimit eines Abspielwegs): sonst wartet die Auflösung trotz Abbruch auf den Solver.
     private func exclusive<T>(_ body: () async throws -> T) async throws -> T {
-        if running { await withCheckedContinuation { waiters.append($0) } }
+        if running {
+            let id = UUID()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                    if Task.isCancelled { c.resume(throwing: CancellationError()) } else { waiters.append((id, c)) }
+                }
+            } onCancel: {
+                Task { await self.cancelWaiter(id) }
+            }
+        }
         running = true
         defer {
-            if waiters.isEmpty { running = false } else { waiters.removeFirst().resume() }
+            if waiters.isEmpty { running = false } else { waiters.removeFirst().continuation.resume() }
         }
+        try Task.checkCancellation()
         return try await body()
+    }
+
+    private func cancelWaiter(_ id: UUID) {
+        guard let i = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: i).continuation.resume(throwing: CancellationError())
     }
 
     private func solveLocked(playerId: String, nChallenges: Set<String>, sigChallenges: Set<String>) async throws -> SolvedChallenges {
@@ -133,8 +151,10 @@ public actor EJSChallengeSolver: ChallengeSolving {
             throw SolverError("Zeitlimit des Entschlüsslers überschritten")
         } catch let error as SolverError {
             lastError = error.message
+            discardDiskAnalysis(playerId)
             throw error
         } catch {
+            discardDiskAnalysis(playerId)
             resetEngine("\(type(of: error))")
             throw SolverError("Entschlüssler-Fehler (\(type(of: error)))")
         }
@@ -152,8 +172,10 @@ public actor EJSChallengeSolver: ChallengeSolving {
             _ = try await created.evaluate(try coreSource() + "\n'ok'", timeoutMs: Self.loadTimeoutMs)
             _ = try await created.evaluate(SolverWire.loaderJS, timeoutMs: Self.loadTimeoutMs)
 
+            loadedFromDisk = false
             if let stored = readPreprocessed(playerId) {
                 try await created.setGlobal("__gtPlayer", string: stored)
+                loadedFromDisk = true
             } else {
                 let source = try await playerScript(playerId)
                 try await created.setGlobal("__gtPlayerSource", string: source)
@@ -171,6 +193,15 @@ public actor EJSChallengeSolver: ChallengeSolving {
         lastLoadMs = clock() - started
         loadedPlayerId = playerId
         return created
+    }
+
+    /// Eine gespeicherte Analyse, mit der die Lösung scheiterte (kaputt oder von einer älteren EJS-Version), löschen und die
+    /// Engine neu laden lassen: der nächste Versuch analysiert das Player-Skript frisch.
+    private func discardDiskAnalysis(_ playerId: String) {
+        guard loadedFromDisk, loadedPlayerId == playerId, let file = preprocessedFile(playerId) else { return }
+        try? FileManager.default.removeItem(at: file)
+        loadedFromDisk = false
+        resetEngine(nil)
     }
 
     private func resetEngine(_ reason: String?) {
@@ -213,7 +244,8 @@ public actor EJSChallengeSolver: ChallengeSolving {
 
     private func preprocessedFile(_ playerId: String) -> URL? {
         guard let directory, Self.safeId(playerId) else { return nil }
-        return directory.appendingPathComponent("preprocessed-\(playerId).js")
+        // EJS-Version im Namen: eine Analyse der alten Version passt nach einem App-Update nicht zum neuen Kern.
+        return directory.appendingPathComponent("preprocessed-\(playerId)-ejs\(Self.ejsVersion).js")
     }
 
     private func readPreprocessed(_ playerId: String) -> String? {

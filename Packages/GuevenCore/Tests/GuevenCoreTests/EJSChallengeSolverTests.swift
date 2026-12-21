@@ -91,7 +91,7 @@ final class EJSChallengeSolverTests: XCTestCase {
     func testPreprocessedPlayerIsStoredAndReused() async throws {
         let first = FakeEngine(solveResponse: okResponse)
         _ = try await solver { first }.solve(playerId: "p1", nChallenges: ["aaa"], sigChallenges: [])
-        XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent("preprocessed-p1.js")), "PREPROCESSED")
+        XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent("preprocessed-p1-ejs\(EJSChallengeSolver.ejsVersion).js")), "PREPROCESSED")
         // Neuer Solver, neue Challenge: Player-Skript wird nicht erneut geladen, analysierte Datei kommt von der Platte.
         let second = FakeEngine(solveResponse: #"{"type":"result","responses":[{"type":"result","data":{"ccc":"C"}}]}"#)
         let counter = Counter()
@@ -102,6 +102,38 @@ final class EJSChallengeSolverTests: XCTestCase {
         XCTAssertEqual(second.globals["__gtPlayer"], "PREPROCESSED")
     }
 
+    func testBrokenStoredAnalysisIsDiscardedAfterFailure() async throws {
+        let file = dir.appendingPathComponent("preprocessed-p1-ejs\(EJSChallengeSolver.ejsVersion).js")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "ALT".write(to: file, atomically: true, encoding: .utf8)
+        let bad = FakeEngine(solveResponse: #"{"type":"error","error":"kaputt"}"#)
+        let good = FakeEngine(solveResponse: okResponse)
+        let engines = EngineBox([bad, good])
+        let s = solver { engines.next() }
+        do { _ = try await s.solve(playerId: "p1", nChallenges: ["aaa"], sigChallenges: []); XCTFail() } catch is SolverError {}
+        XCTAssertEqual(bad.globals["__gtPlayer"], "ALT")
+        // Die Datei ist weg; der nächste Versuch analysiert frisch und gelingt.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let r = try await s.solve(playerId: "p1", nChallenges: ["aaa"], sigChallenges: [])
+        XCTAssertEqual(r.n["aaa"], "AAA")
+        XCTAssertEqual(good.globals["__gtPlayerSource"], "SRC")
+    }
+
+    func testCancelledWaiterDoesNotWaitForBusySolver() async throws {
+        let slow = SlowEngine()
+        let s = EJSChallengeSolver(directory: nil, makeEngine: { slow }, libSource: { "LIB" }, coreSource: { "CORE" }, playerScript: { _ in "SRC" })
+        let busy = Task { try? await s.solve(playerId: "p1", nChallenges: ["a"], sigChallenges: []) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let waiter = Task { try await s.solve(playerId: "p1", nChallenges: ["b"], sigChallenges: []) }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        let started = Date()
+        waiter.cancel()
+        do { _ = try await waiter.value; XCTFail() } catch is CancellationError {} catch {}
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1.0)
+        slow.release()
+        _ = await busy.value
+    }
+
     func testOnlyNewestPreprocessedFilesKept() async throws {
         for id in ["p1", "p2", "p3", "p4"] {
             let e = FakeEngine(solveResponse: #"{"type":"result","responses":[{"type":"result","data":{"x":"y"}}]}"#)
@@ -110,7 +142,7 @@ final class EJSChallengeSolverTests: XCTestCase {
         }
         let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix("preprocessed-") }
         XCTAssertEqual(files.count, EJSChallengeSolver.keepPreprocessedFiles)
-        XCTAssertTrue(files.contains("preprocessed-p4.js"))
+        XCTAssertTrue(files.contains("preprocessed-p4-ejs\(EJSChallengeSolver.ejsVersion).js"))
     }
 
     func testPlayerIdWithPathTricksIsNeverUsedAsFileName() async throws {
@@ -142,7 +174,7 @@ final class EJSChallengeSolverTests: XCTestCase {
         do { _ = try await s.solve(playerId: "p1", nChallenges: ["aaa"], sigChallenges: []); XCTFail() }
         catch let e as SolverError { XCTAssertTrue(e.message.contains("Player-Analyse")) }
         XCTAssertTrue(engine.closed)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("preprocessed-p1.js").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("preprocessed-p1-ejs\(EJSChallengeSolver.ejsVersion).js").path))
     }
 
     func testErrorAndUnsolvableResponses() async throws {
@@ -184,4 +216,24 @@ private final class EngineBox: @unchecked Sendable {
     private let lock = NSLock(); private var list: [FakeEngine]
     init(_ l: [FakeEngine]) { list = l }
     func next() -> FakeEngine { lock.lock(); defer { lock.unlock() }; return list.count > 1 ? list.removeFirst() : list[0] }
+}
+
+/// Hängt beim Lösen, bis `release()` gerufen wird (belegter Solver).
+private final class SlowEngine: JSEngine, @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var released = false
+    func setGlobal(_ name: String, string: String) async throws {}
+    func evaluate(_ code: String, timeoutMs: Int64) async throws -> String {
+        if code.hasPrefix("JSON.stringify(jsc(") {
+            await withCheckedContinuation { c in
+                lock.lock(); if released { lock.unlock(); c.resume() } else { waiting.append(c); lock.unlock() }
+            }
+            return #"{"type":"result","responses":[{"type":"result","data":{"a":"A"}}]}"#
+        }
+        if code == "globalThis.__gtPlayer" { return "" }
+        return "ok"
+    }
+    func release() { lock.lock(); released = true; let w = waiting; waiting = []; lock.unlock(); w.forEach { $0.resume() } }
+    func close() {}
 }

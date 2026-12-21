@@ -112,6 +112,7 @@ struct AlternativePlaybackSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @EnvironmentObject var app: AppModel
+    @EnvironmentObject var kids: KidsModel
     @State private var choices: [(id: String, label: String)] = []
     @State private var pinned: String? = UserDefaults.standard.string(forKey: StreamResolver.preferredClientKey)
 
@@ -120,7 +121,10 @@ struct AlternativePlaybackSheet: View {
             List {
                 Section("Wiedergabeweg") {
                     Button { embedded = false; dismiss() } label: { check("Eigener Player (Warteschlange, Nur-Ton, Hintergrund, PiP)", !embedded) }
-                    Button { embedded = true; dismiss() } label: { check("Eingebetteter YouTube-Player (ohne Hintergrund/Sperrbildschirm)", embedded) }
+                    // Im Kindermodus nicht: eingebettet läuft am Zeitzähler und an der Sperre vorbei.
+                    if !kids.kidsModeActive {
+                        Button { embedded = true; dismiss() } label: { check("Eingebetteter YouTube-Player (ohne Hintergrund/Sperrbildschirm)", embedded) }
+                    }
                 }
                 Section("Weg des eigenen Players (voller Funktionsumfang)") {
                     Button { pin(nil) } label: { check("Automatisch", pinned == nil) }
@@ -129,10 +133,10 @@ struct AlternativePlaybackSheet: View {
                 Section("Eigenen Player reparieren") {
                     Button { embedded = false; dismiss(); reresolve() } label: { Label("Neu auflösen (Zwischenspeicher verwerfen)", systemImage: "arrow.clockwise") }
                 }
-                Section("Außerhalb der App") {
+                if !kids.kidsModeActive { Section("Außerhalb der App") {
                     Button { open("https://www.youtube.com/watch?v=\(video.videoId)") } label: { Label("In YouTube / Safari öffnen", systemImage: "arrow.up.right.square") }
                     Button { open("https://music.youtube.com/watch?v=\(video.videoId)") } label: { Label("In YouTube Music öffnen", systemImage: "music.note") }
-                }
+                } }
                 Section { Text("Fällt der eigene Player aus, wechselt die App bei „Automatisch“ selbst auf den eingebetteten Weg (Einstellungen → Wiedergabe).")
                     .font(.footnote).foregroundStyle(.secondary) }
             }

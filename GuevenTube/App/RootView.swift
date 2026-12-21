@@ -109,7 +109,7 @@ struct RootView: View {
             // Kaltstart per Benachrichtigung: die Meldung kam vor dem Abonnieren oben.
             if let v = NewVideosService.pendingVideo { NewVideosService.pendingVideo = nil; app.play(v) }
         }
-        .fullScreenCover(isPresented: $app.showPlayer) { PlayerScreen(player: app.player).environmentObject(app)
+        .fullScreenCover(isPresented: $app.showPlayer) { PlayerScreen(player: app.player).environmentObject(app).environmentObject(kids)
                 .overlay { if let b = kids.block { KidsBlockView(reason: b.reason).environmentObject(kids) } } }
     }
 }

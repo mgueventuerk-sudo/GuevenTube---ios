@@ -107,8 +107,11 @@ actor PoTokenMinter: PoTokenProviding {
         let transport = self.transport
         let task = Task { try await WebViewPoTokenGenerator.create(transport: transport) }
         creating = task
-        defer { creating = nil }
-        let g = try await task.value
+        let g: WebViewPoTokenGenerator
+        do { g = try await task.value } catch { if creating == task { creating = nil }; throw error }
+        // Inzwischen verworfen (Zeitüberschreitung → `dropGenerator`): späten Generator nicht mehr übernehmen.
+        guard creating == task else { await g.close(); throw PoTokenError("Aufbau verworfen") }
+        creating = nil
         generator = g
         return g
     }
@@ -132,6 +135,8 @@ actor PoTokenMinter: PoTokenProviding {
 
     /// Nach einem Fehler: Generator und Streaming-Token verwerfen (der Token könnte zum Fehler gehören).
     private func dropGenerator() async {
+        // Ein hängender Aufbau (WebView-Rückruf kommt nie) darf spätere Aufrufer nicht dauerhaft blockieren.
+        creating?.cancel(); creating = nil
         await releaseGenerator()
         streaming = nil
     }

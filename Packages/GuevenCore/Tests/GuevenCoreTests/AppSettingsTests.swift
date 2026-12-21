@@ -21,6 +21,23 @@ final class AppSettingsTests: XCTestCase {
         let lo = await st.current().defaultPlaybackSpeed; XCTAssertEqual(lo, 0.25)
     }
 
+    func testDefaultsKeyPersistsAndMigratesFile() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("st\(UUID().uuidString)")
+        let f = dir.appendingPathComponent("s.json")
+        let key = "test.settings.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removeObject(forKey: key); try? FileManager.default.removeItem(at: dir) }
+        await SettingsStore(file: f).update { $0.kidsMode = true }
+        // Alte Datei wird übernommen …
+        let migrated = SettingsStore(file: f, defaultsKey: key)
+        let wasOn = await migrated.current().kidsMode
+        XCTAssertTrue(wasOn)
+        await migrated.update { $0.kidsDailyLimitMinutes = 60 }
+        // … und danach überlebt der Stand auch ohne Datei (Caches geleert).
+        try? FileManager.default.removeItem(at: dir)
+        let again = await SettingsStore(file: f, defaultsKey: key).current()
+        XCTAssertTrue(again.kidsMode); XCTAssertEqual(again.kidsDailyLimitMinutes, 60)
+    }
+
     func testRoundTripPersistenceAndAndroidKeys() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("st\(UUID().uuidString)")
         let f = dir.appendingPathComponent("s.json")

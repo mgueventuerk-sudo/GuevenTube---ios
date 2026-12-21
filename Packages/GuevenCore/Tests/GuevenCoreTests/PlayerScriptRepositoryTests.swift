@@ -48,7 +48,9 @@ final class PlayerScriptRepositoryTests: XCTestCase {
         let r = PlayerScriptRepository(transport: FakeTransport([ok(script), ok("sts : 19999 ")]), directory: dir())
         let sts = try await r.signatureTimestamp(playerId: "c271e571"); XCTAssertEqual(sts, 20380)
         let other = try await r.signatureTimestamp(playerId: "aaaaaaaa"); XCTAssertEqual(other, 19999)
-        let none = try await PlayerScriptRepository(transport: FakeTransport([ok("var sts;")]), directory: dir()).signatureTimestamp(playerId: "bbbbbbbb"); XCTAssertNil(none)
+        // Ohne erkennbaren Zeitstempel gilt die Antwort nicht als Player-Skript (Sperrseiten enthalten oft „sts“).
+        do { _ = try await PlayerScriptRepository(transport: FakeTransport([ok("var sts;")]), directory: dir()).signatureTimestamp(playerId: "bbbbbbbb"); XCTFail() }
+        catch { XCTAssertEqual((error as? SolverError)?.message, "Antwort ist kein Player-Skript") }
         for bad in ["../etc/pw", "c271e57", "c271e571x", "zzzzzzzz", ""] {
             do { _ = try await r.script(bad); XCTFail(bad) } catch { XCTAssertEqual((error as? SolverError)?.message, "Ungültige Player-ID") }
         }
@@ -58,6 +60,15 @@ final class PlayerScriptRepositoryTests: XCTestCase {
         let d = dir(); defer { try? FileManager.default.removeItem(at: d) }
         let r = PlayerScriptRepository(transport: FakeTransport([ok("<html>Fehlerseite</html>")]), directory: d)
         do { _ = try await r.script("c271e571"); XCTFail() } catch { XCTAssertEqual((error as? SolverError)?.message, "Antwort ist kein Player-Skript") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: d.appendingPathComponent("c271e571.js").path))
+    }
+
+    func testClearRemovesStoredScripts() async throws {
+        let d = dir(); defer { try? FileManager.default.removeItem(at: d) }
+        let r = PlayerScriptRepository(transport: FakeTransport([ok(script), ok(script)]), directory: d)
+        _ = try await r.script("c271e571")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: d.appendingPathComponent("c271e571.js").path))
+        await r.clear()
         XCTAssertFalse(FileManager.default.fileExists(atPath: d.appendingPathComponent("c271e571.js").path))
     }
 

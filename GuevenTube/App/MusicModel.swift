@@ -95,7 +95,8 @@ final class MusicModel: ObservableObject {
         // Nur der nächste Titel, ca. 20 s vor Ende: URL vorab auflösen (kein Puffern, kein ganzes Playlist-Vorabladen).
         positionObserver = app.player.$positionMs.sink { [weak self] ms in
             // Strom viel länger als der Titel laut YouTube Music (z. B. 10:43 statt 5:22): beim Titelende weiter, nicht erst am Stromende.
-            if let self, let cur = self.queue.current, self.app.isMusicPlayback(of: cur.videoId),
+            // Nur während der Wiedergabe: das letzte Zeit-Signal beim Titelwechsel (Pause) gehört noch zum alten Strom.
+            if let self, self.app.player.state == .playing, let cur = self.queue.current, self.app.isMusicPlayback(of: cur.videoId),
                Self.streamOutlastsTrack(positionMs: ms, knownSeconds: cur.durationSeconds, streamDurationMs: self.app.player.streamDurationMs) {
                 Self.log.warning("Strom länger als Titel: \(cur.videoId, privacy: .private) bekannt \(cur.durationSeconds ?? 0) s, Strom \(self.app.player.streamDurationMs) ms, Position \(ms) ms, Weg \(self.app.player.plan?.qualityLabel ?? "?", privacy: .public) · \(self.app.player.plan?.clientLabel ?? "?", privacy: .public)")
                 self.trackEnded()

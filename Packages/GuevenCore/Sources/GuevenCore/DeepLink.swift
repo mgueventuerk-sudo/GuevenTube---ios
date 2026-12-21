@@ -51,6 +51,8 @@ public enum DeepLink: Equatable, Sendable {
             if ch.isNumber { num.append(ch); continue }
             guard let n = Int(num), n <= maxSeconds else { return nil }
             switch ch { case "h": total += n * 3600; case "m": total += n * 60; case "s": total += n; default: return nil }
+            // Auch die Summe begrenzen: viele Angaben hintereinander würden sonst überlaufen (Absturz per Link).
+            guard total <= maxSeconds else { return nil }
             num = ""
         }
         return num.isEmpty && total > 0 ? total : nil

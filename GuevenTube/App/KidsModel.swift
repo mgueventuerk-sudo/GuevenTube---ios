@@ -7,6 +7,8 @@ final class KidsModel: ObservableObject {
     @Published private(set) var block: KidsBlock?
     @Published private(set) var hasPin = false
     @Published private(set) var usedMinutes: Int64 = 0
+    /// Kindermodus eingeschaltet (aus den Einstellungen, je Takt aktualisiert): sperrt Wege am Zeitzähler vorbei.
+    @Published private(set) var kidsModeActive = false
 
     private let env = AppEnvironment.shared
     private var loop: Task<Void, Never>?
@@ -25,12 +27,17 @@ final class KidsModel: ObservableObject {
 
     func tick(player: PlayerManager) async {
         let s = await env.settings.current()
+        if kidsModeActive != s.kidsMode { kidsModeActive = s.kidsMode }
         let kids = KidsSettings(kidsMode: s.kidsMode, kidsBedtimeHour: s.kidsBedtimeHour, kidsDailyLimitMinutes: s.kidsDailyLimitMinutes)
         let result = await env.kidsGuard.tick(settings: kids, playing: player.state == .playing)
         usedMinutes = await env.kidsGuard.usedMinutesToday()
+        if result != nil, block == nil { NotificationCenter.default.post(name: Self.blockedNotification, object: nil) }
         block = result
         if result != nil { player.pause() }
     }
+
+    /// Sperre beginnt: offene Blätter (z. B. „Läuft gerade“) schließen sich, damit nichts über dem Sperrbild liegt.
+    static let blockedNotification = Notification.Name("GuevenTube.kidsBlocked")
 
     func refreshPin() async { hasPin = await env.profileLock.hasPin() }
 

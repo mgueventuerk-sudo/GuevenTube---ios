@@ -103,12 +103,18 @@ public actor SettingsStore {
     public static let playbackSpeeds: [Float] = (1...12).map { Float($0) * 0.25 }
 
     private let file: URL?
+    private let defaultsKey: String?
     private var raw: [String: String]
     private var listeners: [UUID: AsyncStream<AppSettings>.Continuation] = [:]
 
-    public init(file: URL? = nil) {
-        self.file = file
-        if let file, let data = try? Data(contentsOf: file), let d = try? JSONDecoder().decode([String: String].self, from: data) { raw = d } else { raw = [:] }
+    /// [defaultsKey]: Ablage in `UserDefaults.standard` statt in [file] (tvOS: Caches darf das System leeren, dann wäre z. B.
+    /// der Kindermodus still aus). Eine vorhandene Datei wird beim ersten Start übernommen.
+    public init(file: URL? = nil, defaultsKey: String? = nil) {
+        self.file = file; self.defaultsKey = defaultsKey
+        func decode(_ data: Data?) -> [String: String]? { data.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } }
+        if let defaultsKey, let d = decode(UserDefaults.standard.data(forKey: defaultsKey)) { raw = d }
+        else if let file, let d = decode(try? Data(contentsOf: file)) { raw = d }
+        else { raw = [:] }
     }
 
     public func current() -> AppSettings { Self.parse(raw) }
@@ -146,6 +152,7 @@ public actor SettingsStore {
     }
 
     private func persist() {
+        if let defaultsKey, let data = try? JSONEncoder().encode(raw) { UserDefaults.standard.set(data, forKey: defaultsKey); return }
         guard let file else { return }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

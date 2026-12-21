@@ -56,10 +56,11 @@ public actor PlayerScriptRepository: PlayerScriptProviding {
         if let c = cachedScript, c.id == playerId { return c.text }
         let file = directory.appendingPathComponent("\(playerId).js")
         let text: String
-        if let stored = try? String(contentsOf: file, encoding: .utf8) { text = stored }
+        if let stored = try? String(contentsOf: file, encoding: .utf8), Self.looksLikePlayer(stored) { text = stored }
         else {
             let fetched = try await fetch(Self.scriptUrl(playerId))
-            if !fetched.contains("signatureTimestamp") && !fetched.contains("sts") { throw SolverError("Antwort ist kein Player-Skript") }
+            // Streng prüfen: „sts“ allein steckt auch in HTML-Sperrseiten, die sonst dauerhaft gespeichert würden.
+            guard Self.looksLikePlayer(fetched) else { throw SolverError("Antwort ist kein Player-Skript") }
             store(file, fetched)
             text = fetched
         }
@@ -74,7 +75,16 @@ public actor PlayerScriptRepository: PlayerScriptProviding {
         return Int(s[r])
     }
 
-    public func clear() { cachedId = nil; cachedScript = nil }
+    static func looksLikePlayer(_ s: String) -> Bool {
+        stsPattern.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+    }
+
+    /// Verwirft Speicher und gespeicherte Skripte („Erneut versuchen“, Skript-Zurücksetzen): eine kaputte Datei blockiert sonst bis zum nächsten Player-Wechsel.
+    public func clear() {
+        cachedId = nil; cachedScript = nil
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        for f in files where f.pathExtension == "js" { try? FileManager.default.removeItem(at: f) }
+    }
 
     private func store(_ file: URL, _ text: String) {
         do {

@@ -6,6 +6,9 @@ on:
   push: { branches: [audit/full-ios27-tvos27-verification] }
   workflow_dispatch:
 # Ohne explizite Shell läuft `run` ohne pipefail: ein Fehler vor `| tee` würde den Schritt grün lassen (im Lauf 49592352900 sichtbar geworden).
+# Standard nur lesend; Jobs, die schreiben (Release), erhöhen ihre Rechte selbst.
+permissions:
+  contents: read
 defaults:
   run:
     shell: bash
@@ -37,6 +40,23 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: audit-core-logs, path: "build-core*.log\ncrash", if-no-files-found: ignore }
+  gate-27:
+    # Ehrliches Gate: rot, solange der Runner keine iOS-/tvOS-27-Runtime hat. Die Testjobs unten laufen trotzdem
+    # (auf der höchsten vorhandenen Runtime) und zeigen, ob der Code dort funktioniert – sie sind KEINE 27-Verifikation.
+    runs-on: macos-26
+    steps:
+      - name: iOS/tvOS 27 vorhanden?
+        run: |
+          MISSING=""
+          for RT in iOS tvOS; do
+            HAVE=$(xcrun simctl list runtimes | grep -E "^$RT [0-9]" | grep -v unavailable | sed -E "s/^$RT ([0-9.]+).*/\1/" | sort -V | tail -1)
+            echo "$RT: höchste Runtime ${HAVE:-keine}" >> "$GITHUB_STEP_SUMMARY"
+            case "$HAVE" in 27|27.*) ;; *) MISSING="$MISSING $RT(${HAVE:-keine})" ;; esac
+          done
+          if [ -n "$MISSING" ]; then
+            echo "::error::CI-BLOCKER: keine 27-Runtime für:$MISSING. iOS/tvOS 27 ist NICHT verifiziert."
+            exit 1
+          fi
   platform:
     strategy:
       fail-fast: false
@@ -44,6 +64,7 @@ jobs:
         include:
           - { name: iOS,  want: "27", scheme: GuevenTube,   platform: iOS,  runtime: iOS,  device: iPhone }
           - { name: tvOS, want: "27", scheme: GuevenTubeTV, platform: tvOS, runtime: tvOS, device: "Apple TV" }
+    name: "tests (${{ matrix.name }}, höchste vorhandene Runtime)"
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4

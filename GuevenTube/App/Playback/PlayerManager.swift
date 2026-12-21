@@ -69,6 +69,8 @@ final class PlayerManager: ObservableObject {
             .receive(on: DispatchQueue.main).sink { [weak self] _ in
                 guard let self, let plan = self.plan, self.state == .playing || self.state == .paused else { return }
                 Self.log.warning("Media-Services zurückgesetzt, starte neu bei \(self.positionMs) ms")
+                // Nach dem Neustart des Audio-Dienstes ist die Kategorie verloren: ohne `.playback` kein Hintergrundton.
+                try? AVAudioSession.sharedInstance().setCategory(.playback)
                 try? AVAudioSession.sharedInstance().setActive(true)
                 self.start(plan, startAtMs: self.positionMs, info: self.info)
             }
@@ -78,7 +80,8 @@ final class PlayerManager: ObservableObject {
                 guard let self, let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                       AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
                 let opts = (n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt).map(AVAudioSession.InterruptionOptions.init(rawValue:)) ?? []
-                if opts.contains(.shouldResume), self.state == .paused {
+                // Nur fortsetzen, wenn vor der Unterbrechung gespielt wurde (nicht nach einer Pause durch Nutzer oder Kindermodus).
+                if opts.contains(.shouldResume), self.state == .paused, self.wantsPlayback {
                     try? AVAudioSession.sharedInstance().setActive(true)
                     self.resume()
                 }
@@ -112,7 +115,15 @@ final class PlayerManager: ObservableObject {
                 first = viaHls; alternatives = [original]; hlsMaxHeight = height
             case .progressive:
                 alternatives = [viaHls]
-            case .hls, .audioOnly:
+            case .audioOnly:
+                // Nur-Ton braucht ebenfalls einen Notweg. Apple TV hat kein PO-Token: die Tonadresse ohne `pot` wird oft
+                // abgelehnt, HLS nicht – dort HLS zuerst.
+                #if os(tvOS)
+                first = viaHls; alternatives = [original]
+                #else
+                alternatives = [viaHls]
+                #endif
+            case .hls:
                 break
             }
         }
@@ -147,6 +158,8 @@ final class PlayerManager: ObservableObject {
         self.info = info
         state = .loading
         positionMs = startAtMs
+        // Laufzeit des vorigen Titels nicht weiterverwenden (Fortschritt, Titelende-Prüfung, Spulgrenze).
+        durationMs = 0; streamDurationMs = 0
         // Schneller Weg: sofort abspielen. Die Adress-Probe (Status, Tempo, Dateikopf) läuft nur noch nach einem Fehler.
         loadTask = Task { [weak self] in
             do {
@@ -296,8 +309,10 @@ final class PlayerManager: ObservableObject {
         return (lines, bad, chosen)
     }
 
-    func resume() { player.play(); if state == .paused || state == .ready { state = .playing } }
-    func pause() { player.pause(); if state == .playing { state = .paused } }
+    /// `true`, solange die App spielen will (nicht vom Nutzer/Kindermodus pausiert): entscheidet über das Fortsetzen nach Unterbrechungen.
+    private var wantsPlayback = false
+    func resume() { wantsPlayback = true; player.play(); if state == .paused || state == .ready { state = .playing } }
+    func pause() { wantsPlayback = false; player.pause(); if state == .playing { state = .paused } }
     func toggle() { state == .playing ? pause() : resume() }
 
     func seek(toMs ms: Int64) {
@@ -320,6 +335,7 @@ final class PlayerManager: ObservableObject {
         player.pause()
         player.replaceCurrentItem(with: nil)
         itemObservers.removeAll()
+        wantsPlayback = false
         plan = nil; info = nil; state = .idle; positionMs = 0; durationMs = 0; streamDurationMs = 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         // Andere Apps dürfen wieder laut werden (schlägt fehl, solange noch Ton läuft: dann egal).
@@ -397,6 +413,7 @@ final class PlayerManager: ObservableObject {
                 // play() wartet, bis AVPlayer glaubt, ohne Stocken bis zum Ende zu kommen; bei googlevideo dauert das oft Sekunden.
                 // ExoPlayer (Android) startet nach 1 s Puffer. playImmediately startet, sobald etwas abspielbar ist.
                 self.player.playImmediately(atRate: self.player.defaultRate > 0 ? self.player.defaultRate : 1)
+                self.wantsPlayback = true
                 self.state = .playing
                 if self.startTiming == nil {
                     self.startTiming = "Auflösung \(self.lastResolveMs) ms · Start \(Int(Date().timeIntervalSince(self.startedAt) * 1000)) ms · Strom \(self.streamDurationMs / 1000) s"
@@ -462,7 +479,7 @@ final class PlayerManager: ObservableObject {
             MPMediaItemPropertyArtist: info.artist,
             MPMediaItemPropertyPlaybackDuration: Double(durationMs) / 1000,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(positionMs) / 1000,
-            MPNowPlayingInfoPropertyPlaybackRate: 1.0
+            MPNowPlayingInfoPropertyPlaybackRate: state == .playing ? Double(player.rate > 0 ? player.rate : 1) : 0.0
         ]
         if plan?.isLive == true { np[MPNowPlayingInfoPropertyIsLiveStream] = true }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = np

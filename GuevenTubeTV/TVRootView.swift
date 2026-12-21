@@ -98,7 +98,7 @@ struct TVRootView: View {
         case 1: TVSearchView()
         case 2: TVSubscriptionsView()
         case 3: TVLibraryView()
-        default: TVAccountView()
+        default: TVAccountView(kids: kids)
         }
     }
 
@@ -184,7 +184,7 @@ struct TVKidsLock: View {
                         SecureField("PIN", text: $pin).frame(width: 400)
                         Button("Entsperren") { Task { error = await kids.unlock(pin: pin); pin = "" } }
                     } else {
-                        Text("Keine PIN gesetzt. Setze sie auf dem iPhone.").foregroundStyle(.secondary)
+                        Text("Keine PIN gesetzt. Lege sie unter „Konto“ fest.").foregroundStyle(.secondary)
                     }
                     if let error { Text(error).foregroundStyle(.red) }
                 }

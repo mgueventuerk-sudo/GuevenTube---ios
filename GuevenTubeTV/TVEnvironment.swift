@@ -68,7 +68,7 @@ final class AppEnvironment: @unchecked Sendable {
         self.transport = transport; self.secrets = secrets; self.accounts = accounts; self.auth = auth; self.oauth = oauth
         self.config = config; self.innerTube = innerTube; self.playerScripts = scripts; self.solver = solver
         self.registry = registry; self.health = health; self.resolver = resolver; self.poTokens = poTokens; self.values = values
-        self.settings = SettingsStore(file: dir("settings").appendingPathComponent("settings.json"))
+        self.settings = SettingsStore(file: dir("settings").appendingPathComponent("settings.json"), defaultsKey: "tv.settings")
         self.library = LocalLibrary(file: dir("library").appendingPathComponent("library.json"))
         self.sponsorBlock = SponsorBlockClient(transport: transport)
         self.profileLock = profileLock

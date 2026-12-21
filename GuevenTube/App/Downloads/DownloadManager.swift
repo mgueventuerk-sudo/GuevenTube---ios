@@ -63,8 +63,11 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
         guard let record = await store.get(downloadId) else { return }
         // Nach App-Neustart laufen Hintergrund-Übertragungen weiter: nicht doppelt starten (`resumePending`).
         if await session.allTasks.contains(where: { info($0)?.id == downloadId }) { return }
-        // Alle Teile waren schon fertig, als die App beendet wurde: nur noch zusammenfügen statt von vorn zu laden.
-        if record.status == .running, await finalizeIfComplete(downloadId) { return }
+        // Alle Teile waren schon fertig (App beendet oder Zusammenfügen im Hintergrund unterbrochen): nur noch zusammenfügen.
+        if record.status != .done {
+            if record.status != .running { await store.setStatus(downloadId, .running, now: Self.now()) }
+            if await finalizeIfComplete(downloadId) { return }
+        }
         let now = Self.now()
         await store.setStatus(downloadId, .running, now: now)
         do {
@@ -242,9 +245,17 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
         let ext = needsVideo ? "mp4" : "m4a"
         let name = DownloadPlanner.fileName(record.fileName ?? record.title, extension: ext)
         let out = uniqueURL(Self.downloadsDirectory.appendingPathComponent(name))
+        // Zusammenfügen braucht Zeit: ohne Hintergrund-Auftrag friert iOS die App mitten im Export ein.
+        let background = await Self.beginBackgroundTask()
+        defer { Task { @MainActor in Self.endBackgroundTask(background) } }
         do {
-            if needsVideo { try await merge(video: video, audio: audio, to: out) }
-            else { try fm.moveItem(at: audio, to: out) }
+            if needsVideo {
+                // Erst im Zwischenordner fertigstellen, dann verschieben: keine halbe Datei in „Dateien“, wenn die App beendet wird.
+                let merged = dir.appendingPathComponent("merged.mp4")
+                try? fm.removeItem(at: merged)
+                try await merge(video: video, audio: audio, to: merged)
+                try fm.moveItem(at: merged, to: out)
+            } else { try fm.moveItem(at: audio, to: out) }
             let size = (try? fm.attributesOfItem(atPath: out.path)[.size] as? Int64) ?? 0
             await store.setDone(id, location: out.lastPathComponent, bytes: size, now: Self.now())
             try? fm.removeItem(at: dir)
@@ -252,7 +263,9 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
             return true
         } catch {
             try? fm.removeItem(at: out) // halb geschriebene Ausgabedatei nicht liegen lassen
-            try? fm.removeItem(at: dir)
+            // Im Hintergrund abgebrochen: Teile behalten, „Wiederholen“ fügt nur neu zusammen statt alles neu zu laden.
+            let interrupted = await MainActor.run { UIApplication.shared.applicationState == .background }
+            if !interrupted { try? fm.removeItem(at: dir) }
             await store.setFailed(id, message: "Zusammenfügen fehlgeschlagen: \(error.localizedDescription)", now: Self.now())
             return true
         }
@@ -289,6 +302,15 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
             chunks.forEach { try? fm.removeItem(at: $0) }
             return true
         } catch { try? fm.removeItem(at: part); return false }
+    }
+
+    @MainActor private static func beginBackgroundTask() -> UIBackgroundTaskIdentifier {
+        let box = BackgroundTaskBox()
+        box.id = UIApplication.shared.beginBackgroundTask(withName: "GuevenTube.download-merge") { endBackgroundTask(box.id); box.id = .invalid }
+        return box.id
+    }
+    @MainActor private static func endBackgroundTask(_ id: UIBackgroundTaskIdentifier) {
+        if id != .invalid { UIApplication.shared.endBackgroundTask(id) }
     }
 
     /// Legt fertige Videos zusätzlich in die Fotos-App (Add-only-Berechtigung). Die Datei in „Dateien“ bleibt bestehen; Ton (m4a)
@@ -330,4 +352,6 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
     }
     enum MergeError: Error { case missingTrack, exportUnavailable }
 }
+
+@MainActor private final class BackgroundTaskBox { var id: UIBackgroundTaskIdentifier = .invalid }
 #endif

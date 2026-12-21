@@ -18,7 +18,13 @@ public final class JavaScriptCoreEngine: JSEngine, @unchecked Sendable {
     private var context: JSContext?
     private var dead = false
 
+    /// Threads, die nach einer Zeitüberschreitung noch rechnen. Neue Engines erst, wenn höchstens einer davon läuft:
+    /// sonst konkurrieren alte und neue Analyse um die CPU und lösen weitere Zeitüberschreitungen aus.
+    static let runaway = JSRunawayCounter()
+    static let maxRunaway = 1
+
     public init() throws {
+        guard Self.runaway.value <= Self.maxRunaway else { throw JSEngineError.failed("Vorherige Analyse läuft noch") }
         guard let context = JSContext() else { throw JSEngineError.failed("JSContext nicht verfügbar") }
         self.context = context
     }
@@ -55,30 +61,65 @@ public final class JavaScriptCoreEngine: JSEngine, @unchecked Sendable {
     private func run(timeoutMs: Int64, _ work: @escaping @Sendable (JSContext) throws -> String) async throws -> String {
         let context = try currentContext()
         let gate = OnceGate()
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
-            let thread = Thread {
-                let result: Result<String, Error>
-                do { result = .success(try work(context)) } catch { result = .failure(error) }
-                if gate.claim() { continuation.resume(with: result) }
-            }
-            thread.stackSize = Self.stackBytes
-            thread.qualityOfService = .userInitiated
-            thread.name = "GuevenTube.JSEngine"
-            thread.start()
-            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(Int(timeoutMs))) { [weak self] in
-                if gate.claim() {
-                    self?.close()
-                    continuation.resume(throwing: JSEngineError.timeout)
+        let box = ContinuationBox()
+        // Abbruch (z. B. Zeitlimit des Abspielwegs) gibt den Aufrufer sofort frei; der Thread rechnet im Hintergrund zu Ende.
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
+                if box.set(continuation) {
+                    if gate.claim() { continuation.resume(throwing: CancellationError()) }
+                    return
+                }
+                let thread = Thread {
+                    let result: Result<String, Error>
+                    do { result = .success(try work(context)) } catch { result = .failure(error) }
+                    if gate.claim() { continuation.resume(with: result) } else if gate.timedOut { Self.runaway.add(-1) }
+                }
+                thread.stackSize = Self.stackBytes
+                thread.qualityOfService = .userInitiated
+                thread.name = "GuevenTube.JSEngine"
+                thread.start()
+                DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(Int(timeoutMs))) { [weak self] in
+                    if gate.claim(timedOut: true) {
+                        Self.runaway.add(1)
+                        self?.close()
+                        continuation.resume(throwing: JSEngineError.timeout)
+                    }
                 }
             }
+        } onCancel: {
+            if let c = box.cancel(), gate.claim() { c.resume(throwing: CancellationError()) }
         }
     }
 }
 
-/// Erlaubt genau einer Seite (Ergebnis oder Zeitablauf) die Fortsetzung.
+/// Erlaubt genau einer Seite (Ergebnis, Zeitablauf oder Abbruch) die Fortsetzung.
 private final class OnceGate: @unchecked Sendable {
     private let lock = NSLock()
     private var claimed = false
-    func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if claimed { return false }; claimed = true; return true }
+    private var expired = false
+    var timedOut: Bool { lock.lock(); defer { lock.unlock() }; return expired }
+    func claim(timedOut: Bool = false) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if claimed { return false }
+        claimed = true; expired = timedOut
+        return true
+    }
+}
+
+/// Continuation für den Abbruch-Handler; merkt sich einen Abbruch, der vor dem Setzen kam.
+private final class ContinuationBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<String, Error>?
+    private var cancelled = false
+    /// `true`: Abbruch kam schon vorher.
+    func set(_ c: CheckedContinuation<String, Error>) -> Bool { lock.lock(); defer { lock.unlock() }; continuation = c; return cancelled }
+    func cancel() -> CheckedContinuation<String, Error>? { lock.lock(); defer { lock.unlock() }; cancelled = true; return continuation }
+}
+
+final class JSRunawayCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    var value: Int { lock.lock(); defer { lock.unlock() }; return n }
+    func add(_ d: Int) { lock.lock(); n += d; lock.unlock() }
 }
 #endif

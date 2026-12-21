@@ -158,6 +158,7 @@ struct MiniPlayer: View {
         .sheet(isPresented: $showFull) {
             NowPlayingView(player: app.player).environmentObject(music).environmentObject(app)
         }
+        .onReceive(NotificationCenter.default.publisher(for: KidsModel.blockedNotification)) { _ in showFull = false }
     }
 }
 

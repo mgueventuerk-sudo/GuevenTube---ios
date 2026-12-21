@@ -5,6 +5,10 @@ import GuevenCore
 struct TVAccountView: View {
     @StateObject private var account = AccountModel()
     @StateObject private var settings = SettingsModel()
+    /// Kindermodus-PIN auf diesem Gerät (die Keychain des iPhones ist hier nicht verfügbar).
+    @ObservedObject var kids: KidsModel
+    @State private var pin = ""
+    @State private var pinMessage: String?
     @AppStorage("preferredPlayerClient") private var pinned = ""
     @State private var choices: [(id: String, label: String)] = []
 
@@ -17,18 +21,23 @@ struct TVAccountView: View {
                     signIn
 
                     Text("Kindermodus").tvSection().padding(.top, 20)
-                    Button { let on = !settings.settings.kidsMode; settings.change { $0.kidsMode = on } } label: {
+                    Button { let on = !settings.settings.kidsMode; guarded(turningOn: on) { settings.change { $0.kidsMode = on } } } label: {
                         HStack {
                             Text("Kindermodus (Limit und Schlafenszeit)")
                             Spacer()
                             Text(settings.settings.kidsMode ? "An" : "Aus").foregroundStyle(settings.settings.kidsMode ? GT.accent : .secondary)
                         }.padding(20)
                     }.buttonStyle(TVRowStyle())
-                    Picker("Tageslimit", selection: Binding(get: { settings.settings.kidsDailyLimitMinutes }, set: { v in settings.change { $0.kidsDailyLimitMinutes = v } })) {
+                    Picker("Tageslimit", selection: Binding(get: { settings.settings.kidsDailyLimitMinutes }, set: { v in guarded(turningOn: false) { settings.change { $0.kidsDailyLimitMinutes = v } } })) {
                         Text("aus").tag(0)
                         ForEach([30, 60, 90, 120, 180, 240], id: \.self) { Text("\($0) min").tag($0) }
                     }
-                    Text("Die PIN legst du auf dem iPhone fest.").font(.subheadline).foregroundStyle(.secondary)
+                    SecureField(kids.hasPin ? "PIN (für Änderungen am Kindermodus)" : "Neue PIN (4–8 Ziffern)", text: $pin)
+                    if !kids.hasPin {
+                        Button("PIN festlegen") { Task { pinMessage = await kids.setPin(pin) ?? "PIN gespeichert."; pin = "" } }.buttonStyle(TVRowStyle())
+                    }
+                    Text(pinMessage ?? (kids.hasPin ? "Ausschalten und Limit ändern nur mit PIN." : "Zum Einschalten zuerst eine PIN festlegen."))
+                        .font(.subheadline).foregroundStyle(pinMessage == nil ? Color.secondary : Color.red)
 
                     Text("Wiedergabe").tvSection().padding(.top, 20)
                     Picker("Weg", selection: $pinned) {
@@ -45,6 +54,21 @@ struct TVAccountView: View {
                 .tvPage().padding(.vertical, 30)
             }
             .task { await settings.load(); await account.refresh(); choices = await AppEnvironment.shared.resolver.clientChoices() }
+        }
+    }
+
+    /// Änderungen am eingeschalteten Kindermodus nur mit PIN; Einschalten nur mit gesetzter PIN (sonst ließe sich die Sperre nie lösen).
+    private func guarded(turningOn: Bool, _ apply: @escaping () -> Void) {
+        Task {
+            await kids.refreshPin()
+            if turningOn {
+                guard kids.hasPin else { pinMessage = "Lege zuerst eine PIN fest."; return }
+            } else if settings.settings.kidsMode {
+                guard kids.hasPin else { pinMessage = "Lege zuerst eine PIN fest."; return }
+                if let error = await kids.verify(pin: pin) { pinMessage = error; pin = ""; return }
+            }
+            pin = ""; pinMessage = nil
+            apply()
         }
     }
 

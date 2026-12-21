@@ -47,4 +47,11 @@ final class DeepLinkTests: XCTestCase {
         XCTAssertEqual(WidgetSnapshot.decode(nil).entries, [])
         XCTAssertEqual(snap.url(for: snap.entries[0])?.absoluteString, "gueventube://play?v=id0aaaaaaaa")
     }
+
+    func testStartTimeSumCannotOverflow() {
+        let id = "dQw4w9WgXcQ"
+        let t = String(repeating: "999999999h", count: 3000)
+        XCTAssertEqual(DeepLink.parse("gueventube://play?v=\(id)&t=\(t)"), .play(videoId: id, startSeconds: nil))
+        XCTAssertEqual(DeepLink.parse("https://youtu.be/\(id)?t=1h2m3s"), .play(videoId: id, startSeconds: 3723))
+    }
 }
