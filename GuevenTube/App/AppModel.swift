@@ -47,9 +47,10 @@ final class AppModel: ObservableObject {
     private var keepAwakeObserver: AnyCancellable?
 
     init() {
-        // Läuft ein Video (nicht nur Ton), darf der Bildschirm nicht dunkel werden oder sperren (iPhone) bzw. der Bildschirmschoner nicht starten (Apple TV).
-        keepAwakeObserver = Publishers.CombineLatest(player.$state.removeDuplicates(), $lastAudioOnly.removeDuplicates())
-            .map { state, audioOnly in state == .playing && !audioOnly }
+        // Läuft ein Video (nicht nur Ton) im geöffneten Player, darf der Bildschirm nicht dunkel werden oder sperren (iPhone) bzw. der
+        // Bildschirmschoner nicht starten (Apple TV). Minimiert (Mini-Player) gilt wieder die normale Abschaltzeit.
+        keepAwakeObserver = Publishers.CombineLatest3(player.$state.removeDuplicates(), $lastAudioOnly.removeDuplicates(), $showPlayer.removeDuplicates())
+            .map { state, audioOnly, shown in state == .playing && !audioOnly && shown }
             .removeDuplicates()
             .sink { UIApplication.shared.isIdleTimerDisabled = $0 }
         player.onRouteRejected = { [weak self] label, _ in self?.retryWithNextRoute(label) ?? false }

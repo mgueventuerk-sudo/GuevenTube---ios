@@ -21,13 +21,17 @@ final class AccountModel: ObservableObject {
     private static let pendingKey = "pendingDeviceAuth"
     private var generation = 0
 
+    /// Geräte-Code und Client-Geheimnis der laufenden Anmeldung liegen in der Keychain, nicht in UserDefaults (Backups, Klartext).
     nonisolated private static func savePending(_ p: PendingDeviceAuth?) {
-        if let p, let data = try? JSONEncoder().encode(p) { UserDefaults.standard.set(data, forKey: pendingKey) }
-        else { UserDefaults.standard.removeObject(forKey: pendingKey) }
+        let keychain = KeychainSecretBackend()
+        UserDefaults.standard.removeObject(forKey: pendingKey)  // Altbestand aus früheren Versionen
+        if let p, let data = try? JSONEncoder().encode(p) { try? keychain.write(pendingKey, data) }
+        else { keychain.delete(pendingKey) }
     }
 
     private static func loadPending() -> PendingDeviceAuth? {
-        UserDefaults.standard.data(forKey: pendingKey).flatMap { try? JSONDecoder().decode(PendingDeviceAuth.self, from: $0) }
+        guard case .value(let data) = KeychainSecretBackend().read(pendingKey) else { return nil }
+        return try? JSONDecoder().decode(PendingDeviceAuth.self, from: data)
     }
 
     private func note(_ text: String) {
