@@ -5,6 +5,7 @@ import GuevenCore
 struct MusicView: View {
     @EnvironmentObject var music: MusicModel
     @EnvironmentObject var app: AppModel
+    @ObservedObject private var gate = KidsGate.shared
     @StateObject private var downloads = DownloadsModel()
 
     var body: some View {
@@ -46,8 +47,8 @@ struct MusicView: View {
         }
     }
 
-    private func downloadButton(_ s: MusicSong) -> some View {
-        Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }.tint(.blue)
+    @ViewBuilder private func downloadButton(_ s: MusicSong) -> some View {
+        if !gate.active { Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }.tint(.blue) }
     }
 
     private func likeButton(_ s: MusicSong) -> some View {
@@ -64,7 +65,7 @@ struct MusicView: View {
                         Text(f.title).font(.subheadline.weight(.semibold)).padding(.horizontal, 14).frame(minHeight: 34)
                             .background(music.filter == f ? GT.accent : GT.surface, in: Capsule())
                             .foregroundStyle(music.filter == f ? Color.white : Color.primary)
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).accessibilityAddTraits(music.filter == f ? .isSelected : [])
                 }
             }.padding(.vertical, 2)
         }
@@ -99,9 +100,11 @@ struct MusicView: View {
 }
 
 /// Langes Drücken auf Album/Playlist/Interpret: alle Titel herunterladen (nur Ton).
-@MainActor func collectionDownload(_ c: MusicCollection, downloads: DownloadsModel, music: MusicModel) -> some View {
-    Button { downloads.enqueue(collection: c, using: music) } label: {
-        Label(c.kind == .artist ? "Beliebte Titel herunterladen" : "Herunterladen", systemImage: "arrow.down.circle")
+@MainActor @ViewBuilder func collectionDownload(_ c: MusicCollection, downloads: DownloadsModel, music: MusicModel) -> some View {
+    if !KidsGate.shared.active {
+        Button { downloads.enqueue(collection: c, using: music) } label: {
+            Label(c.kind == .artist ? "Beliebte Titel herunterladen" : "Herunterladen", systemImage: "arrow.down.circle")
+        }
     }
 }
 
@@ -255,6 +258,7 @@ struct NowPlayingView: View {
     @EnvironmentObject var music: MusicModel
     @Environment(\.dismiss) private var dismiss
     @State private var showQueue = false
+    @ObservedObject private var gate = KidsGate.shared
     @StateObject private var downloads = DownloadsModel()
 
     init(player: PlayerManager) { self.player = player }
@@ -272,6 +276,7 @@ struct NowPlayingView: View {
         .tint(GT.accent)
         .presentationDragIndicator(.visible)
         .downloadNotice(downloads)
+        .noticeBanner()
         .sheet(isPresented: $showQueue) { QueueView().environmentObject(music) }
         .task(id: music.queue.current?.videoId) { await music.loadLyrics() }
     }
@@ -295,9 +300,11 @@ struct NowPlayingView: View {
                             .foregroundStyle(music.isFavorite(song) ? GT.accent : Color.primary).frame(width: 44, height: 44)
                     }
                     .accessibilityLabel(music.isFavorite(song) ? "Gefällt mir entfernen" : "Gefällt mir")
-                    Button { downloads.enqueue(songs: [song]) } label: {
-                        Image(systemName: "arrow.down.circle").font(.title2).frame(width: 44, height: 44)
-                    }.accessibilityLabel("Titel herunterladen")
+                    if !gate.active {
+                        Button { downloads.enqueue(songs: [song]) } label: {
+                            Image(systemName: "arrow.down.circle").font(.title2).frame(width: 44, height: 44)
+                        }.accessibilityLabel("Titel herunterladen")
+                    }
                     Menu { SongQueueActions(song: song, music: music) } label: {
                         Image(systemName: "ellipsis.circle").font(.title2).frame(width: 44, height: 44)
                     }.accessibilityLabel("Weitere Aktionen")
@@ -352,6 +359,7 @@ struct NowPlayingView: View {
                 Image(systemName: music.queue.repeatMode == .one ? "repeat.1" : "repeat")
                     .foregroundStyle(music.queue.repeatMode == .off ? GT.secondaryText : GT.accent).frame(maxWidth: .infinity, minHeight: 56)
             }.accessibilityLabel("Wiederholen")
+                .accessibilityValue(music.queue.repeatMode == .off ? "Aus" : music.queue.repeatMode == .one ? "Ein Titel" : "Alle")
         }
         .foregroundStyle(.primary)
         .padding(.horizontal, 8).glassSurface(Capsule())
@@ -461,6 +469,7 @@ struct MusicDetailView: View {
     @State private var detail: MusicDetail?
     @State private var error: String?
     @StateObject private var downloads = DownloadsModel()
+    @ObservedObject private var gate = KidsGate.shared
 
     var body: some View {
         List {
@@ -480,7 +489,7 @@ struct MusicDetailView: View {
                     }
                     if !d.tracks.isEmpty {
                         Button { music.play(d.tracks, index: 0) } label: { Label("Alle abspielen", systemImage: "play.fill") }
-                        Button { downloads.enqueue(songs: d.tracks) } label: { Label("Alle herunterladen (\(d.tracks.count))", systemImage: "arrow.down.circle") }
+                        if !gate.active { Button { downloads.enqueue(songs: d.tracks) } label: { Label("Alle herunterladen (\(d.tracks.count))", systemImage: "arrow.down.circle") } }
                     }
                 }
                 if !d.tracks.isEmpty {
@@ -503,11 +512,11 @@ struct MusicDetailView: View {
                                 Button { music.toggleFavorite(t) } label: {
                                     Label(music.isFavorite(t) ? "Gefällt mir nicht mehr" : "Gefällt mir", systemImage: music.isFavorite(t) ? "heart.slash" : "heart")
                                 }.tint(GT.accent)
-                                Button { downloads.enqueue(songs: [t]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }.tint(.blue)
+                                if !gate.active { Button { downloads.enqueue(songs: [t]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }.tint(.blue) }
                             }
                             .contextMenu {
                                 SongQueueActions(song: t, music: music)
-                                Button { downloads.enqueue(songs: [t]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }
+                                if !gate.active { Button { downloads.enqueue(songs: [t]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") } }
                             }
                         }
                     }
@@ -523,7 +532,7 @@ struct MusicDetailView: View {
                                 Button(s.title) { music.play([s]) }.buttonStyle(.plain)
                                     .contextMenu {
                                         SongQueueActions(song: s, music: music)
-                                        Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }
+                                        if !gate.active { Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") } }
                                     }
                             }
                         }
@@ -551,6 +560,7 @@ struct MusicDetailView: View {
 /// Lieblingssongs: alle gelikten Titel, neueste zuerst; „Alle abspielen“ und Zufallswiedergabe.
 struct FavoriteSongsView: View {
     @EnvironmentObject var music: MusicModel
+    @ObservedObject private var gate = KidsGate.shared
     @StateObject private var downloads = DownloadsModel()
 
     var body: some View {
@@ -560,7 +570,7 @@ struct FavoriteSongsView: View {
                     .foregroundStyle(GT.secondaryText).listRowBackground(GT.background)
             } else {
                 Button { music.play(music.favorites, index: 0) } label: { Label("Alle abspielen", systemImage: "play.fill") }
-                Button { downloads.enqueue(songs: music.favorites) } label: { Label("Alle herunterladen (\(music.favorites.count))", systemImage: "arrow.down.circle") }
+                if !gate.active { Button { downloads.enqueue(songs: music.favorites) } label: { Label("Alle herunterladen (\(music.favorites.count))", systemImage: "arrow.down.circle") } }
                 ForEach(music.favorites, id: \.videoId) { s in
                     Button { music.play(music.favorites, index: music.favorites.firstIndex(of: s) ?? 0) } label: {
                         HStack(spacing: 12) {
@@ -576,7 +586,7 @@ struct FavoriteSongsView: View {
                     .swipeActions { Button("Entfernen", role: .destructive) { music.toggleFavorite(s) } }
                     .contextMenu {
                         SongQueueActions(song: s, music: music)
-                        Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }
+                        if !gate.active { Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") } }
                     }
                 }
             }

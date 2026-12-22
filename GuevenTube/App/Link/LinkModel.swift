@@ -90,10 +90,13 @@ final class LinkModel: ObservableObject {
                     }.joined(separator: " ")
                     Task { @MainActor in self.connection = .awaitingApproval(name: name, code: spaced) }
                 }
+                // Inzwischen „Trennen“ oder anderes Ziel gewählt.
+                guard !Task.isCancelled else { result.channel.close(); return }
                 var device = result.device
                 if let r = transport.remote { device.host = r.host; device.port = r.port }
                 try? await env.link.save(device)
                 await refreshPaired()
+                guard !Task.isCancelled else { result.channel.close(); return }
                 await runSession(result.channel, tvId: device.id)
             } catch let e as LinkRejectedError {
                 transport.close()
@@ -132,11 +135,12 @@ final class LinkModel: ObservableObject {
             do {
                 let channel = try await client.resume(transport: transport, deviceId: await env.link.deviceId(),
                                                       deviceName: await env.link.deviceName(), tv: tv)
+                guard !Task.isCancelled else { channel.close(); return }
                 await runSession(channel, tvId: tv.id)
             } catch let e as LinkRejectedError {
                 transport.close()
                 if e.reason == "unknown" { try? await env.link.remove(tv.id); await refreshPaired() }
-                connection = .failed(e.reason == "unknown" ? "Der Fernseher kennt dieses iPhone nicht mehr. Bitte neu koppeln." : "Verbindung abgelehnt.")
+                connection = .failed(e.reason.hasPrefix("unknown") ? "Der Fernseher kennt dieses iPhone nicht mehr. Bitte entfernen und neu koppeln." : "Verbindung abgelehnt.")
             } catch {
                 transport.close()
                 if !Task.isCancelled { connection = .failed("Verbindung zu \(tv.name) fehlgeschlagen.") }

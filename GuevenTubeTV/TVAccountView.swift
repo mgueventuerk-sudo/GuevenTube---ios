@@ -8,6 +8,7 @@ struct TVAccountView: View {
     /// Kindermodus-PIN auf diesem Gerät (die Keychain des iPhones ist hier nicht verfügbar).
     @ObservedObject var kids: KidsModel
     @State private var pin = ""
+    @State private var newPin = ""
     @State private var pinMessage: String?
     @AppStorage("preferredPlayerClient") private var pinned = ""
     @State private var choices: [(id: String, label: String)] = []
@@ -28,21 +29,41 @@ struct TVAccountView: View {
                             Text(settings.settings.kidsMode ? "An" : "Aus").foregroundStyle(settings.settings.kidsMode ? GT.accent : .secondary)
                         }.padding(20)
                     }.buttonStyle(TVRowStyle())
-                    Picker("Tageslimit", selection: Binding(get: { settings.settings.kidsDailyLimitMinutes }, set: { v in guarded(turningOn: false) { settings.change { $0.kidsDailyLimitMinutes = v } } })) {
-                        Text("aus").tag(0)
-                        ForEach([30, 60, 90, 120, 180, 240], id: \.self) { Text("\($0) min").tag($0) }
+                    // Menü-Stil statt eigener Auswahlseite: die wäre keine `tvSubpage`, und die Menü-Taste spränge in die Reiterleiste.
+                    menuRow("Tageslimit") {
+                        Picker("Tageslimit", selection: Binding(get: { settings.settings.kidsDailyLimitMinutes }, set: { v in guarded(turningOn: false) { settings.change { $0.kidsDailyLimitMinutes = v } } })) {
+                            Text("aus").tag(0)
+                            ForEach([30, 60, 90, 120, 180, 240], id: \.self) { Text("\($0) min").tag($0) }
+                        }
+                    }
+                    menuRow("Schlafenszeit ab") {
+                        Picker("Schlafenszeit ab", selection: Binding(get: { settings.settings.kidsBedtimeHour }, set: { v in guarded(turningOn: false) { settings.change { $0.kidsBedtimeHour = v } } })) {
+                            Text("aus").tag(0)
+                            ForEach(18...23, id: \.self) { Text("\($0) Uhr").tag($0) }
+                        }
                     }
                     SecureField(kids.hasPin ? "PIN (für Änderungen am Kindermodus)" : "Neue PIN (4–8 Ziffern)", text: $pin)
                     if !kids.hasPin {
                         Button("PIN festlegen") { Task { pinMessage = await kids.setPin(pin) ?? "PIN gespeichert."; pin = "" } }.buttonStyle(TVRowStyle())
+                    } else {
+                        SecureField("Neue PIN (4–8 Ziffern)", text: $newPin)
+                        Button("PIN ändern") {
+                            withOldPin { let error = await kids.setPin(newPin); newPin = ""; return error ?? "PIN geändert." }
+                        }.buttonStyle(TVRowStyle())
+                        // Ohne PIN ließe sich die Sperre nie lösen: Entfernen schaltet den Kindermodus aus.
+                        Button("PIN entfernen (Kindermodus aus)", role: .destructive) {
+                            withOldPin { settings.change { $0.kidsMode = false }; await kids.removePin(); return "PIN entfernt, Kindermodus ist aus." }
+                        }.buttonStyle(TVRowStyle())
                     }
-                    Text(pinMessage ?? (kids.hasPin ? "Ausschalten und Limit ändern nur mit PIN." : "Zum Einschalten zuerst eine PIN festlegen."))
+                    Text(pinMessage ?? (kids.hasPin ? "Ausschalten, Limit und Schlafenszeit ändern nur mit PIN." : "Zum Einschalten zuerst eine PIN festlegen."))
                         .font(.subheadline).foregroundStyle(pinMessage == nil ? Color.secondary : Color.red)
 
                     Text("Wiedergabe").tvSection().padding(.top, 20)
-                    Picker("Weg", selection: $pinned) {
-                        Text("Automatisch").tag("")
-                        ForEach(choices, id: \.id) { Text($0.label).tag($0.id) }
+                    menuRow("Weg") {
+                        Picker("Weg", selection: $pinned) {
+                            Text("Automatisch").tag("")
+                            ForEach(choices, id: \.id) { Text($0.label).tag($0.id) }
+                        }
                     }
                     Text("Apple TV hat keinen eingebetteten YouTube-Player und erzeugt keinen PO-Token. Es gelten nur Wege ohne Token.")
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -54,6 +75,7 @@ struct TVAccountView: View {
                 .tvPage().padding(.vertical, 30)
             }
             .task { await settings.load(); await account.refresh(); choices = await AppEnvironment.shared.resolver.clientChoices() }
+            .onChange(of: account.activeId) { _, _ in NotificationCenter.default.post(name: .tvAccountChanged, object: nil) }
         }
     }
 
@@ -69,6 +91,23 @@ struct TVAccountView: View {
             }
             pin = ""; pinMessage = nil
             apply()
+        }
+    }
+
+    /// PIN ändern oder entfernen: immer erst die bisherige PIN prüfen.
+    private func withOldPin(_ apply: @escaping @MainActor () async -> String) {
+        Task {
+            if let error = await kids.verify(pin: pin) { pinMessage = error; pin = ""; return }
+            pin = ""
+            pinMessage = await apply()
+        }
+    }
+
+    private func menuRow<P: View>(_ title: String, @ViewBuilder _ picker: () -> P) -> some View {
+        HStack(spacing: 24) {
+            Text(title)
+            Spacer()
+            picker().pickerStyle(.menu).labelsHidden()
         }
     }
 

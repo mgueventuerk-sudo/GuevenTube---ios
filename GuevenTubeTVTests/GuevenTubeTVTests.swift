@@ -18,6 +18,13 @@ final class GuevenTubeTVTests: XCTestCase {
         XCTAssertNotNil(TVQRCode.render(String(repeating: "a", count: 300)))
     }
 
+    func testNewPlaylistNameSkipsExistingNames() {
+        XCTAssertEqual(tvNewPlaylistName([]), "Playlist 1")
+        XCTAssertEqual(tvNewPlaylistName(["Playlist 2"]), "Playlist 1")
+        XCTAssertEqual(tvNewPlaylistName(["Playlist 1", "Playlist 3"]), "Playlist 2")
+        XCTAssertEqual(tvNewPlaylistName(["Playlist 1", "Playlist 2"]), "Playlist 3")
+    }
+
     func testWorldKeyIsSharedWithPhone() {
         XCTAssertEqual(TVWorld.key, "appMode", "iPhone und Apple TV müssen denselben Schlüssel für Video/Musik nutzen")
     }

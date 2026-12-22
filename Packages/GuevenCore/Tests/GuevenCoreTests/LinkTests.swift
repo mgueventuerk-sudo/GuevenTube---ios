@@ -266,7 +266,7 @@ final class LinkHandshakeTests: XCTestCase {
         XCTAssertEqual(e2 as? LinkRejectedError, LinkRejectedError(reason: "identity"))
 
         let (_, e3, _, _) = await run(t) { end in try await lc.resume(transport: end, deviceId: "fremd", deviceName: "i", tv: device) }
-        XCTAssertEqual(e3 as? LinkRejectedError, LinkRejectedError(reason: "unknown"))
+        XCTAssertEqual(e3 as? LinkRejectedError, LinkRejectedError(reason: LinkRejectedError.unverifiedUnknown), "unbewiesene Ablehnung")
 
         var wrongKey = device; wrongKey.linkKey = LinkB64.encode(Data(repeating: 8, count: 32))
         let (_, e4, _, se4) = await run(t) { end in try await lc.resume(transport: end, deviceId: "ph", deviceName: "i", tv: wrongKey) }

@@ -4,6 +4,16 @@ import GuevenCore
 /// Gemeinsamer Schlüssel der gewählten Welt ("video" oder "music"); gleich wie `AppMode.key` auf dem iPhone.
 enum TVWorld { static let key = "appMode" }
 
+/// Aktives Konto für die Reiter: `nil` = noch unbekannt, "" = nicht angemeldet. Ändert es sich, laden Start, Abos und Mediathek neu.
+private struct TVAccountIdKey: EnvironmentKey { static let defaultValue: String? = nil }
+extension EnvironmentValues {
+    var tvAccountId: String? {
+        get { self[TVAccountIdKey.self] }
+        set { self[TVAccountIdKey.self] = newValue }
+    }
+}
+extension Notification.Name { static let tvAccountChanged = Notification.Name("GuevenTube.tvAccountChanged") }
+
 /// Fokusziele der oberen Leisten.
 enum TVTopFocus: Hashable { case world(String), tab(Int) }
 
@@ -88,11 +98,16 @@ struct TVRootView: View {
     @State private var visited: Set<Int> = [UserDefaults.standard.integer(forKey: "tab")]
     /// Wechselt den Inhalt erst, wenn der Fokus kurz auf einem Reiter ruht: Ein Wisch über die Leiste lädt sonst jeden Reiter.
     @State private var focusTask: Task<Void, Never>?
+    @State private var accountId: String?
 
     private var exitAction: (() -> Void)? {
+        if kids.block != nil { return nil }
         if navDepth.counts[tab, default: 0] > 0 || (topFocus != nil && tab == 0) { return nil }
         return { if topFocus == nil { topFocus = .tab(tab) } else { tab = 0; topFocus = .tab(0) } }
     }
+
+    /// Gesperrt, aber Player oder Kanalseite offen.
+    private var coversLock: Bool { kids.block != nil && (app.showPlayer || app.channelRoute != nil) }
 
     @ViewBuilder private func page(_ id: Int) -> some View {
         switch id {
@@ -119,10 +134,14 @@ struct TVRootView: View {
                 }
             }
         }
+        // Gesperrt: nichts unter dem Sperrbild bleibt bedienbar. Ohne PIN nicht, sonst wäre „Konto“ zum Festlegen unerreichbar.
+        .disabled(kids.block != nil && kids.hasPin)
         .defaultFocus($topFocus, TVTopFocus.tab(tab))
         // Wie die System-Reiterleiste: Fokus auf einem Reiter zeigt dessen Inhalt (nach kurzer Ruhe; Auswählen wechselt sofort).
-        .onChange(of: topFocus) { _, f in
+        .onChange(of: topFocus) { old, f in
             focusTask?.cancel()
+            // Fokus verlässt die Leiste nach unten, bevor die Ruhezeit um ist: sofort wechseln, sonst landet er im alten Reiter.
+            if f == nil, case .tab(let id)? = old { tab = id; return }
             guard case .tab(let id)? = f, id != tab else { return }
             focusTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 400_000_000)
@@ -132,6 +151,11 @@ struct TVRootView: View {
         }
         .onChange(of: tab) { _, new in visited.insert(new) }
         .environment(\.tvSelectTab, { tab = $0 })
+        .environment(\.tvAccountId, accountId)
+        .task { await refreshAccount() }
+        .onReceive(NotificationCenter.default.publisher(for: .tvAccountChanged)) { _ in Task { await refreshAccount() } }
+        // Die Musik-Startseite liegt im Modell und ist kontoabhängig.
+        .onChange(of: accountId) { old, _ in if old != nil, !music.sections.isEmpty { Task { await music.loadHome() } } }
         .environmentObject(app)
         .environmentObject(music)
         .background(TVBackdrop())
@@ -150,14 +174,20 @@ struct TVRootView: View {
             let isMusic = app.isMusicPlayback(of: music.queue.current?.videoId)
             if !isMusic { app.closePlayer() }
         }
+        // Player und Kanalseite liegen über dem Sperrbild: bei Sperre schließen (auch wenn sie erst danach aufgehen).
+        .onChange(of: coversLock) { _, covered in
+            if covered { app.showPlayer = false; app.channelRoute = nil }
+        }
         .overlay { TVKidsLock().environmentObject(kids) }
         .task { kids.start(player: app.player); await kids.refreshPin() }
         // Menü-Taste von innen nach außen: Unterseiten schließt das System, danach Fokus in die obere Leiste, dann Start;
         // erst auf Start mit Fokus in der Leiste beendet das System die App (kein Handler = Standardverhalten).
         .onExitCommand(perform: exitAction)
         // Play/Pause der Fernbedienung steuert die Hintergrundwiedergabe von überall, ohne die Leiste anzuwählen.
-        .onPlayPauseCommand { if app.current != nil, !app.showPlayer { app.player.toggle() } }
+        .onPlayPauseCommand { if kids.block == nil, app.current != nil, !app.showPlayer { app.player.toggle() } }
     }
+
+    private func refreshAccount() async { accountId = await app.env.accounts.activeAccountId() ?? "" }
 }
 
 /// Läuft Wiedergabe im Hintergrund (Player geschlossen), zeigt ein kompaktes Feld den Titel; Select öffnet den Player.

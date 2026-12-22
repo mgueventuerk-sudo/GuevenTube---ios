@@ -66,6 +66,7 @@ final class MusicModel: ObservableObject {
     private var consecutiveSkips = 0
     private var positionObserver: AnyCancellable?
     private var prefetchedFor: String?
+    private var outlastedFor: String?
 
     init(app: AppModel) {
         self.app = app
@@ -89,19 +90,22 @@ final class MusicModel: ObservableObject {
         playingObserver = app.player.$state.removeDuplicates().sink { [weak self] state in
             if state == .playing { self?.consecutiveSkips = 0 }
         }
-        endObserver = app.player.$state.removeDuplicates().sink { [weak self] state in
+        // `receive`: `@Published` meldet vor dem Setzen; Neustart oder nächster Titel würden sonst vom alten Wert überschrieben.
+        endObserver = app.player.$state.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] state in
             if state == .ended { self?.trackEnded() }
         }
         // Nur der nächste Titel, ca. 20 s vor Ende: URL vorab auflösen (kein Puffern, kein ganzes Playlist-Vorabladen).
-        positionObserver = app.player.$positionMs.sink { [weak self] ms in
+        positionObserver = app.player.$positionMs.receive(on: DispatchQueue.main).sink { [weak self] ms in
             // Strom viel länger als der Titel laut YouTube Music (z. B. 10:43 statt 5:22): beim Titelende weiter, nicht erst am Stromende.
             // Nur während der Wiedergabe: das letzte Zeit-Signal beim Titelwechsel (Pause) gehört noch zum alten Strom.
             if let self, self.app.player.state == .playing, let cur = self.queue.current, self.app.isMusicPlayback(of: cur.videoId),
                Self.streamOutlastsTrack(positionMs: ms, knownSeconds: cur.durationSeconds, streamDurationMs: self.app.player.streamDurationMs) {
                 Self.log.warning("Strom länger als Titel: \(cur.videoId, privacy: .private) bekannt \(cur.durationSeconds ?? 0) s, Strom \(self.app.player.streamDurationMs) ms, Position \(ms) ms, Weg \(self.app.player.plan?.qualityLabel ?? "?", privacy: .public) · \(self.app.player.plan?.clientLabel ?? "?", privacy: .public)")
-                self.trackEnded()
+                // Je Titel nur einmal (sonst bei jedem Takt ein Nachschub), solange die Position hinter dem Titelende bleibt.
+                if self.outlastedFor != cur.videoId { self.outlastedFor = cur.videoId; self.trackEnded() }
                 return
             }
+            self?.outlastedFor = nil
             guard let self, let cur = self.queue.current, self.app.isMusicPlayback(of: cur.videoId),
                   self.app.player.durationMs > 0, self.app.player.durationMs - ms < 20_000,
                   let next = self.queue.upcoming.first, self.prefetchedFor != next.videoId else { return }
@@ -358,7 +362,10 @@ final class MusicModel: ObservableObject {
     private func trackEnded() {
         // Nur reagieren, wenn der beendete Titel wirklich der Musiktitel ist (nicht ein später gestartetes Video).
         guard let cur = queue.current, app.isMusicPlayback(of: cur.videoId) else { return }
-        run(queue.trackEnded(using: &rng))
+        let effect = queue.trackEnded(using: &rng)
+        // Nichts folgt: anhalten, auch wenn der Strom noch weiterläuft.
+        if effect.play == nil, !effect.restartCurrent { app.player.pause() }
+        run(effect)
     }
 
     private func run(_ e: MusicQueueEffect) {

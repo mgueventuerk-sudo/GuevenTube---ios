@@ -59,6 +59,22 @@ final class PinAttemptsTests: XCTestCase {
         XCTAssertEqual(locked.remainingLockMs(now: farFuture, uptime: 100), 0, "Neustart (kleinere Laufzeit): nur die Wanduhr zählt")
         XCTAssertEqual(locked.remainingLockMs(now: 1_000, uptime: 100), PinAttempts.baseLockMs)
     }
+    func testRebootIsDetectedByBootId() {
+        let a = "11111111-1111-1111-1111-111111111111", b = "22222222-2222-2222-2222-222222222222"
+        let locked = (0..<PinAttempts.maxFailures).reduce(PinAttempts()) { s, _ in s.afterFailure(now: 1_000, uptime: 500, bootId: a) }
+        XCTAssertEqual(PinAttempts.decode(locked.encode()), locked)
+        let later = 1_000 + PinAttempts.baseLockMs
+        XCTAssertEqual(locked.remainingLockMs(now: later, uptime: 600, bootId: a), PinAttempts.baseLockMs - 100)
+        XCTAssertEqual(locked.remainingLockMs(now: later, uptime: 600, bootId: b), 0, "abgelaufene Sperre lebt nach Neustart nicht auf")
+        // Älterer Zähler ohne Startkennung: seine Laufzeit stammt von einer anderen Uhr, es zählt die Wanduhr.
+        XCTAssertEqual(PinAttempts.decode("0:1:\(later):500").remainingLockMs(now: later, uptime: 600, bootId: a), 0)
+    }
+    func testContinuousUptimeAdvances() {
+        let first = ProfileLock.continuousUptimeMs()
+        XCTAssertGreaterThan(first, 0)
+        XCTAssertGreaterThanOrEqual(ProfileLock.continuousUptimeMs(), first)
+        XCTAssertEqual(ProfileLock.systemBootId(), ProfileLock.systemBootId())
+    }
 }
 
 private actor FakeLockStore: ProfileLockStore {

@@ -93,14 +93,20 @@ public actor DownloadStore {
     }
     private let file: URL?
     private var data: Snapshot
-    /// Datei vorhanden, aber nicht lesbar: vor dem ersten Überschreiben als `<name>.corrupt` beiseitelegen.
+    /// Datei vorhanden, aber nicht dekodierbar: vor dem ersten Überschreiben als `<name>.corrupt` beiseitelegen.
     private var keepCorruptFile = false
+    /// Datei vorhanden, aber gerade nicht lesbar (z. B. Dateischutz): dann wird nichts gespeichert.
+    private var readOnly = false
     private var listeners: [UUID: AsyncStream<Void>.Continuation] = [:]
 
     public init(file: URL? = nil) {
         self.file = file
-        if let file, let raw = try? Data(contentsOf: file), let d = try? JSONDecoder().decode(Snapshot.self, from: raw) { data = d }
-        else { data = Snapshot(); keepCorruptFile = file.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+        data = Snapshot()
+        guard let file else { return }
+        do {
+            guard let raw = try LocalLibrary.readIfPresent(file) else { return }
+            if let d = try? JSONDecoder().decode(Snapshot.self, from: raw) { data = d } else { keepCorruptFile = true }
+        } catch { readOnly = true }
     }
 
     public func updates() -> AsyncStream<Void> {
@@ -109,7 +115,7 @@ public actor DownloadStore {
     }
     private func drop(_ id: UUID) { listeners[id] = nil }
     private func commit() {
-        if let file {
+        if let file, !readOnly {
             do {
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 if keepCorruptFile {
@@ -205,7 +211,8 @@ public actor DownloadRepository {
 
     /// Entfernt Auftrag und – falls vorhanden – die fertige Datei.
     public func delete(_ record: DownloadRecord) async {
-        if record.status == .queued || record.status == .running { await scheduler.cancel(downloadId: record.id) }
+        // Immer abbrechen: Der übergebene Stand kann veraltet sein (z. B. Neuversuch läuft schon).
+        await scheduler.cancel(downloadId: record.id)
         if let loc = record.fileLocation { await removeFile(loc) }
         await store.delete(record.id)
     }

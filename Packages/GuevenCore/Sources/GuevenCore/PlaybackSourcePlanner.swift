@@ -66,7 +66,7 @@ public enum PlaybackSourcePlanner {
     static func alternatives(_ playback: ResolvedPlayback, excluding primary: PlaybackSource) -> [PlaybackAlternative] {
         let adaptive = playback.adaptiveFormats.filter { hasUrl($0) }
         let muxed = playback.muxedFormats.filter { hasUrl($0) && $0.containerMimeType == "video/mp4" && $0.codecs.contains("avc1") }
-        let aac = DownloadQualityResolver.commonAudio(adaptive).max(by: { rate($0) < rate($1) })
+        let aac = originalAac(adaptive).max(by: { rate($0) < rate($1) })
         var byHeight: [Int: PlaybackAlternative] = [:]
         for v in DownloadQualityResolver.commonVideo(adaptive) where (v.height ?? 0) > 0 {
             guard let url = v.url, let aac, let aUrl = aac.url else { continue }
@@ -102,13 +102,13 @@ public enum PlaybackSourcePlanner {
 
         let adaptive = playback.adaptiveFormats.filter { hasUrl($0) }
         let muxed = playback.muxedFormats.filter { hasUrl($0) && $0.containerMimeType == "video/mp4" && $0.codecs.contains("avc1") }
-        let aac = DownloadQualityResolver.commonAudio(adaptive).max(by: { rate($0) < rate($1) })
+        let aac = originalAac(adaptive).max(by: { rate($0) < rate($1) })
 
         if audioOnly {
             // Tonspur, deren Dauer laut YouTube weit über der Titellänge liegt (z. B. 10:43 statt 5:22), nur als letzte Wahl.
             // Begrenzen (ca. 100 Jahre): ein manipulierter Wert ließe `length * 1000 * 3 / 2` überlaufen (Absturz).
             let length = Swift.min(data.details?.lengthSeconds ?? 0, 3_153_600_000)
-            let plausible = DownloadQualityResolver.commonAudio(adaptive).filter { f in
+            let plausible = originalAac(adaptive).filter { f in
                 guard length > 0, let d = f.approxDurationMs else { return true }
                 return d <= length * 1000 * 3 / 2
             }
@@ -138,6 +138,11 @@ public enum PlaybackSourcePlanner {
         if let m = muxed.min(by: { ($0.height ?? 0) < ($1.height ?? 0) }), let url = m.url { return make(.progressive(url: url, height: m.height), label(m)) }
         if !hls.isEmpty { return make(.hls(url: hls), "HLS") }
         throw PlaybackPlanError("Kein auf diesem Gerät abspielbarer Strom (nur VP9/AV1/WebM)")
+    }
+
+    /// AAC-Spuren in der Originalsprache (Videos mit automatischer Synchronisation haben mehrere).
+    private static func originalAac(_ formats: [StreamFormat]) -> [StreamFormat] {
+        DownloadQualityResolver.originalLanguage(DownloadQualityResolver.commonAudio(formats))
     }
 
     private static func hasUrl(_ f: StreamFormat) -> Bool { !(f.url ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }

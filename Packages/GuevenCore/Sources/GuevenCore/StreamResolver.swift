@@ -36,7 +36,12 @@ public extension ChallengeSolving {
     func warmUp(playerId: String) async {}
 }
 
-public struct SolverError: Error { public let message: String; public init(_ m: String) { message = m } }
+public struct SolverError: Error {
+    public let message: String
+    /// Nur eine einzelne Herausforderung scheiterte, nicht der Entschlüssler als Ganzes.
+    var perChallenge = false
+    public init(_ m: String) { message = m }
+}
 
 /// Player-Skript: aktuelle ID und `signatureTimestamp`.
 public protocol PlayerScriptProviding: Sendable {
@@ -224,12 +229,14 @@ public actor StreamResolver {
     public func rejectRoute(videoId: String, routeLabel: String) {
         rejectedRoutes.put(videoId, (rejectedRoutes.get(videoId) ?? []).union([routeLabel]))
         cache.remove(videoId)
+        abandonInFlight(videoId)
         health.recordTechnicalFailure(routeLabel)
     }
 
     /// Verwirft gecachte URLs (403-Recovery). Mit [resetPlayerScript] auch die Player-Skript-Zwischenspeicher.
     public func invalidate(_ videoId: String, resetPlayerScript: Bool = false) async {
         cache.remove(videoId)
+        abandonInFlight(videoId)
         if resetPlayerScript { await scripts.clear(); warm = false }
     }
 
@@ -237,6 +244,7 @@ public actor StreamResolver {
     public func resetAll() async throws {
         warm = false
         cache.removeAll(); rejectedRoutes.removeAll()
+        inFlight.removeAll(); inFlightToken.removeAll()
         health.reset()
         await scripts.clear()
         try await endpoint.resetVisitorData()
@@ -290,7 +298,7 @@ public actor StreamResolver {
             nextToken += 1
             let token = nextToken
             // Eigene, nicht verbundene Aufgabe: Bricht der Aufrufer ab, läuft die Auflösung für andere Wartende weiter.
-            task = Task { try await self.resolveFresh(videoId) }
+            task = Task { try await self.resolveFresh(videoId, token) }
             inFlight[videoId] = task
             inFlightToken[videoId] = token
             Task { _ = try? await task.value; await self.finish(videoId, token) }
@@ -299,10 +307,13 @@ public actor StreamResolver {
     }
 
     private func finish(_ videoId: String, _ token: Int) {
-        if inFlightToken[videoId] == token { inFlight[videoId] = nil; inFlightToken[videoId] = nil }
+        if inFlightToken[videoId] == token { abandonInFlight(videoId) }
     }
 
-    private func resolveFresh(_ videoId: String) async throws -> ResolvedPlayback {
+    /// Eine laufende Auflösung zählt nicht mehr: neue Aufrufer beginnen von vorn, ihr Ergebnis wird nicht gemerkt.
+    private func abandonInFlight(_ videoId: String) { inFlight[videoId] = nil; inFlightToken[videoId] = nil }
+
+    private func resolveFresh(_ videoId: String, _ token: Int) async throws -> ResolvedPlayback {
         let deadline = nowMs() + totalTimeoutMs()
         let kinds = KindSet()
         var tokens = await initialTokens(videoId, visitor: await endpoint.currentVisitorData())
@@ -315,11 +326,12 @@ public actor StreamResolver {
             // und mit frischer Besucher-Kennung wiederholen.
             if kinds.contains(.botCheck), await endpoint.currentVisitorData() != nil {
                 try? await endpoint.resetVisitorData()
+                await fetchVisitorData(videoId, budgetMs: deadline - nowMs() - timings.minRetryMs)
                 // Der Streaming-Token gehört zur alten visitorData (`pot` passte nicht mehr → 403): neu holen.
                 tokens = await initialTokens(videoId, visitor: await endpoint.currentVisitorData())
                 let left = deadline - nowMs()
                 if left >= timings.minRetryMs, let again = try? await resolveRoutes(videoId, tokens: tokens, timeoutMs: left, kinds: kinds) {
-                    remember(videoId, again)
+                    remember(videoId, again, token: token)
                     return again
                 }
             }
@@ -343,8 +355,19 @@ public actor StreamResolver {
                 throw PlaybackUnavailableError(status: first.status, message: first.message, attempts: first.attempts, kinds: kinds.all)
             }
         }
-        remember(videoId, resolved)
+        remember(videoId, resolved, token: token)
         return resolved
+    }
+
+    /// Nach dem Zurücksetzen gibt es keine visitorData, an die ein Token gebunden werden könnte. Eine einzelne
+    /// `/player`-Anfrage holt eine neue (der Dienst übernimmt sie aus der Antwort, auch aus einer Ablehnung).
+    private func fetchVisitorData(_ videoId: String, budgetMs: Int64) async {
+        guard autoPoToken, budgetMs > 0, await endpoint.currentVisitorData() == nil,
+              let profile = await registry.profiles().first(where: { !$0.requiresPoToken }) else { return }
+        let endpoint = self.endpoint
+        _ = try? await withTimeoutOrNil(ms: budgetMs, sleepMs: sleepMs) {
+            _ = try await endpoint.player(videoId: videoId, signatureTimestamp: nil, poToken: nil, profile: profile, useAccount: false)
+        }
     }
 
     /// Tokens für den ersten Durchlauf zur aktuellen [visitor]-Kennung.
@@ -359,7 +382,9 @@ public actor StreamResolver {
         return await poTokens.tokens(videoId: videoId, visitorData: visitor, generate: false)
     }
 
-    private func remember(_ videoId: String, _ resolved: ResolvedPlayback) {
+    private func remember(_ videoId: String, _ resolved: ResolvedPlayback, token: Int) {
+        // Inzwischen verworfen (Weg abgelehnt, „Erneut versuchen") oder von einer neueren Auflösung abgelöst.
+        guard inFlightToken[videoId] == token else { return }
         guard !resolved.throttlingUnsolved else {
             // Gedrosselt: nur kurz merken und nicht als „warm" werten (Skript/Solver haben gerade nicht funktioniert).
             var brief = resolved

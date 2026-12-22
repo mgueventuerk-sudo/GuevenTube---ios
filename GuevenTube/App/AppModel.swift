@@ -55,7 +55,8 @@ final class AppModel: ObservableObject {
             .sink { UIApplication.shared.isIdleTimerDisabled = $0 }
         player.onRouteRejected = { [weak self] label, _ in self?.retryWithNextRoute(label) ?? false }
         player.onPosition = { [weak self] ms in self?.handleSkip(ms) }
-        endObserver = player.$state.removeDuplicates().sink { [weak self] state in
+        // `receive`: `@Published` meldet vor dem Setzen; ein `play` direkt darin würde vom alten Zustand überschrieben.
+        endObserver = player.$state.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] state in
             if state == .ended { self?.playNextInQueue() }
             if case .failed = state { self?.handleFailure() }
         }
@@ -112,8 +113,8 @@ final class AppModel: ObservableObject {
         }
         lastAudioOnly = audioOnly
         if !isRouteRetry, current?.videoId != item.videoId { recoveredFor = nil }
-        // Anderer Titel: alten Ton nicht während der Auflösung weiterlaufen lassen (Umschalten Bild↔Ton derselben ID läuft nahtlos weiter).
-        if current?.videoId != item.videoId { player.pause() }
+        // Anderer Titel oder nichts Spielbares geladen: Player leeren und „lädt“ zeigen (Umschalten Bild↔Ton derselben ID läuft nahtlos weiter).
+        if current?.videoId != item.videoId || needsPrepare { player.prepare(startAtMs: startAtMs ?? 0) }
         current = item
         skipPlanner = nil; skipPrompt = nil; captions = []
         playbackError = nil
@@ -151,7 +152,8 @@ final class AppModel: ObservableObject {
                 player.player.volume = PlaybackSourcePlanner.volume(loudnessDb: plan.loudnessDb, enabled: settings.loudnessNormalization)
                 player.play(plan, startAtMs: resume, info: .init(title: item.title, artist: item.channelName ?? "",
                                               artworkUrl: URL(string: item.thumbnailUrl),
-                                              expectedDurationMs: item.durationSeconds.map { $0 * 1000 }), resolveNote: resolveNote, resolveMs: resolveMs)
+                                              expectedDurationMs: item.durationSeconds.map { $0 * 1000 }), resolveNote: resolveNote, resolveMs: resolveMs,
+                            audioOnly: audioOnly)
             } catch is CancellationError {
             } catch {
                 playbackError = Self.describe(error)
@@ -160,14 +162,22 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Kein Plan oder der geladene ist gescheitert.
+    private var needsPrepare: Bool {
+        if case .failed = player.state { return true }
+        return player.plan == nil
+    }
+
     /// Automatisch: erst einmal neu auflösen (anderer Weg, frische URLs); hilft das nicht, meldet `onUnplayable`
     /// (Musik springt weiter, Video zeigt den eingebetteten Player).
     private func handleFailure() {
         guard let item = current else { return }
         if recoveredFor != item.videoId {
             recoveredFor = item.videoId
+            playbackError = nil // noch nicht anzeigen (sonst blitzt der eingebettete Player auf)
             reresolve(force: true)
         } else {
+            player.abortPrepare()
             onUnplayable?(item)
         }
     }
@@ -175,15 +185,26 @@ final class AppModel: ObservableObject {
     /// „Neu auflösen“: Zwischenspeicher dieses Videos verwerfen und an derselben Stelle neu starten.
     func reresolve(force: Bool = false) {
         // Abkühlzeit: wiederholtes Tippen darf keine Anfragewelle (Bot-Muster) auslösen.
-        guard let item = current, force || Date().timeIntervalSince(lastReresolve) > 30 else { playbackError = playbackError ?? "Bitte kurz warten (30 s) vor dem nächsten Neu-Auflösen."; return }
+        guard let item = current else { return }
+        guard force || Date().timeIntervalSince(lastReresolve) > 30 else {
+            let wait = "Bitte kurz warten (30 s) vor dem nächsten Neu-Auflösen."
+            #if os(iOS)
+            NoticeCenter.shared.show(wait)
+            #else
+            playbackError = playbackError ?? wait
+            #endif
+            return
+        }
         lastReresolve = Date()
         let pos = player.positionMs, audioOnly = lastAudioOnly, show = showPlayer, auto = autoplayAllowed
         Task { [weak self] in
             guard let self else { return }
+            if current?.videoId == item.videoId, needsPrepare { playbackError = nil; player.prepare(startAtMs: pos) }
             await env.resolver.invalidate(item.videoId)
             // Inzwischen geschlossen oder anderes Video gestartet: nicht das alte wieder anwerfen.
             guard current?.videoId == item.videoId else { return }
-            play(item, audioOnly: audioOnly, showPlayer: show, keepQueue: true, startAtMs: pos)
+            // 0 = noch nichts gespielt: dann gilt wie beim ersten Start die gespeicherte Stelle.
+            play(item, audioOnly: audioOnly, showPlayer: show, keepQueue: true, startAtMs: pos > 0 ? pos : nil)
             autoplayAllowed = auto
         }
     }

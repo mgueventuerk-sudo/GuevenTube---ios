@@ -49,6 +49,12 @@ struct RootView: View {
         }
     }
 
+    @MainActor private static func dismissSheets() {
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows { window.rootViewController?.dismiss(animated: false) }
+        }
+    }
+
     var body: some View {
         tabs
         .tabBarMinimizesOnScroll()
@@ -68,10 +74,11 @@ struct RootView: View {
         }
         .onChange(of: net.firstStatusOffline) { _, off in if off == true { router.tab = 2 } }
         .tint(GT.accent)
+        .tabMiniPlayer(visible: showsMiniPlayer)
+        // Nach `tabMiniPlayer`, damit auch das System-Zubehör die Objekte bekommt.
         .environmentObject(app)
         .environmentObject(music)
         .environmentObject(kids)
-        .tabMiniPlayer(visible: showsMiniPlayer)
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { link.suspendForBackground(); WidgetBridge.refreshInBackground() } else if phase == .active { link.resumeFromBackground() }
         }
@@ -79,10 +86,12 @@ struct RootView: View {
             // Startargument `-screenshotPlay <ID>` (nur CI-Bildschirmfotos): Video direkt öffnen.
             if let id = UserDefaults.standard.string(forKey: "screenshotPlay"), !id.isEmpty {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard kids.block == nil else { return }
                 app.play(VideoItem(videoId: id, title: id, thumbnailUrl: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"))
             }
         }
         .onOpenURL { url in
+            guard kids.block == nil else { return } // Links dürfen die Sperre nicht umgehen
             switch DeepLink.parse(url.absoluteString) {
             case .play(let id, let start)?:
                 app.play(VideoItem(videoId: id, title: id, thumbnailUrl: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"), startAtMs: start.map { Int64($0) * 1000 })
@@ -94,22 +103,28 @@ struct RootView: View {
             Button("Koppeln") { if let r = pendingPair { LinkModel.shared.pair(with: r, requireCode: true) }; pendingPair = nil }
             Button("Abbrechen", role: .cancel) { pendingPair = nil }
         } message: { Text("„\(pendingPair?.name ?? "")“ (\(pendingPair?.host ?? "")) als Fernbedienung verbinden.") }
-        .overlay { if let b = kids.block, !app.showPlayer { KidsBlockView(reason: b.reason).environmentObject(kids) } }
+        .overlay { if let b = kids.block, !app.showPlayer { KidsBlockView(reason: b.reason).environmentObject(kids).accessibilityAddTraits(.isModal) } }
+        .onChange(of: kids.block != nil) { _, blocked in
+            guard blocked else { return }
+            app.channelRoute = nil; pendingPair = nil
+            // Auch Blätter aus den Reitern (Konto, Koppeln …) lägen über dem Sperrbild. Der Player sperrt sich selbst.
+            if !app.showPlayer { Self.dismissSheets() }
+        }
         .sheet(item: Binding(get: { app.showPlayer ? nil : app.channelRoute }, set: { app.channelRoute = $0 })) { c in
             NavigationStack { ChannelView(channel: c).doneToolbar { app.channelRoute = nil } }
                 .withMiniPlayer()
                 .environmentObject(app).environmentObject(music)
         }
         .onReceive(NotificationCenter.default.publisher(for: NewVideosService.openVideoNotification)) { n in
-            if let v = n.object as? VideoItem { NewVideosService.pendingVideo = nil; app.play(v) }
+            if let v = n.object as? VideoItem { NewVideosService.pendingVideo = nil; if kids.block == nil { app.play(v) } }
         }
         .task {
             downloadsModel.start()
             kids.start(player: app.player); await kids.refreshPin()
             // Kaltstart per Benachrichtigung: die Meldung kam vor dem Abonnieren oben.
-            if let v = NewVideosService.pendingVideo { NewVideosService.pendingVideo = nil; app.play(v) }
+            if let v = NewVideosService.pendingVideo { NewVideosService.pendingVideo = nil; if kids.block == nil { app.play(v) } }
         }
         .fullScreenCover(isPresented: $app.showPlayer) { PlayerScreen(player: app.player).environmentObject(app).environmentObject(kids)
-                .overlay { if let b = kids.block { KidsBlockView(reason: b.reason).environmentObject(kids) } } }
+                .overlay { if let b = kids.block { KidsBlockView(reason: b.reason).environmentObject(kids).accessibilityAddTraits(.isModal) } } }
     }
 }

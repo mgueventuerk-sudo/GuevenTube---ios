@@ -126,7 +126,8 @@ public actor SignedConfigRepository {
         let now = nowMs(); let previous = status
         if !force && now - previous.lastCheckMs < SignedConfigFormat.minIntervalMs && previous.lastCheckMs > 0 { return previous }
         func fail(_ m: String, checked: Bool = false) -> SignedConfigStatus {
-            var s = previous; s.error = m; if checked { s.lastCheckMs = now }; status = s; return s
+            // Auf dem aktuellen Stand aufbauen: ein neuerer Abruf kann inzwischen erfolgreich gewesen sein.
+            var s = status; s.error = m; if checked { s.lastCheckMs = now }; status = s; return s
         }
         guard let url = (await sourceUrl())?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty else { return fail("Keine Paket-Quelle eingestellt") }
         guard let configUrl = URL(string: url), let sigUrl = URL(string: url + ".sig"), configUrl.host != nil else { return fail("Paket-Quelle ist keine gültige URL") }
@@ -134,9 +135,9 @@ public actor SignedConfigRepository {
         do {
             let bytes = try await download(configUrl, max: SignedConfigFormat.maxConfigBytes)
             let sig = String(decoding: try await download(sigUrl, max: SignedConfigFormat.maxSignatureBytes), as: UTF8.self)
-            let floor = max(versionFloor, previous.config?.version ?? 0)
+            let floor = max(versionFloor, status.config?.version ?? 0)
             let config = try verifier.verify(bytes, signatureBase64: sig, minimumVersion: floor)
-            if config.version == previous.config?.version, let known = currentBytes, known != bytes {
+            if config.version == status.config?.version, let known = currentBytes, known != bytes {
                 throw SignedConfigError("Version \(config.version) mit anderem Inhalt (Rückspielschutz)")
             }
             if currentBytes != bytes {

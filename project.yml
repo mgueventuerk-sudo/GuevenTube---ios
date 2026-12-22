@@ -26,6 +26,8 @@ targets:
       path: GuevenTube/Info.plist
       properties:
         CFBundleDisplayName: GuevenTube
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UIBackgroundModes: [audio, fetch]
         BGTaskSchedulerPermittedIdentifiers: [de.gueventube.app.newvideos]
@@ -71,6 +73,8 @@ targets:
       path: GuevenTubeWidget/Info.plist
       properties:
         CFBundleDisplayName: GuevenTube
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
@@ -104,6 +108,8 @@ targets:
       path: GuevenTubeTV/Info.plist
       properties:
         CFBundleDisplayName: GuevenTube
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         NSAppTransportSecurity: {NSAllowsArbitraryLoads: false}

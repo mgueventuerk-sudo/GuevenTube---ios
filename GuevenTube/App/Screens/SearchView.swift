@@ -21,6 +21,7 @@ struct SearchView: View {
     @State private var recent: [String] = []
     /// Läuft gerade `open(playlist)`: weitere Tipps starten die Wiedergabe nicht mehrfach.
     @State private var openingPlaylist = false
+    @ObservedObject private var gate = KidsGate.shared
     private let library = AppEnvironment.shared.library
 
     var body: some View {
@@ -54,6 +55,10 @@ struct SearchView: View {
                         resultRow(r)
                             .onAppear { if r.key == results.last?.key { Task { await more() } } }
                     }
+                }
+                // Rückfall, falls mehrere Seiten nacheinander nichts Neues brachten (dann gibt es keine neue letzte Zeile).
+                if scope != .music, continuation != nil, !loading, !results.isEmpty {
+                    Button("Mehr laden") { Task { await more() } }.listRowBackground(GT.background)
                 }
                 if loading && !results.isEmpty { ProgressView().frame(maxWidth: .infinity).listRowBackground(GT.background) }
             }
@@ -93,13 +98,13 @@ struct SearchView: View {
                 Button { music.play(songs, index: songs.firstIndex(of: s) ?? 0) } label: { MusicSongRow(song: s) }.buttonStyle(.plain)
                 Menu {
                     SongQueueActions(song: s, music: music)
-                    Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }
+                    if !gate.active { Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") } }
                 } label: { MoreIcon() }
             }
                 .listRowBackground(GT.background)
                 .contextMenu {
                     SongQueueActions(song: s, music: music)
-                    Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }
+                    if !gate.active { Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") } }
                 }
         case .collection(let c):
             NavigationLink(value: c) {
@@ -135,7 +140,7 @@ struct SearchView: View {
                 }
             }.buttonStyle(.plain).listRowBackground(GT.background)
                 .contextMenu {
-                    DownloadQualityMenu(title: "Videos herunterladen (erste Seite)") { downloads.enqueue(channelId: c.channelId, quality: $0, using: app.env.innerTube) }
+                    if !gate.active { DownloadQualityMenu(title: "Videos herunterladen (erste Seite)") { downloads.enqueue(channelId: c.channelId, quality: $0, using: app.env.innerTube) } }
                 }
         case .playlist(let p):
             Button { Task { await open(p) } } label: {
@@ -151,7 +156,8 @@ struct SearchView: View {
                 }
             }.buttonStyle(.plain).disabled(openingPlaylist).listRowBackground(GT.background)
                 .contextMenu {
-                    if p.isMix {
+                    if gate.active {
+                    } else if p.isMix {
                         DownloadQualityMenu(title: "Mix-Auswahl herunterladen") { downloads.enqueue(mix: p, quality: $0, using: app.env.innerTube) }
                     } else if p.browseId != nil {
                         DownloadQualityMenu(title: "Alle herunterladen") { downloads.enqueue(playlist: p, quality: $0, using: app.env.innerTube) }
@@ -208,7 +214,7 @@ struct SearchView: View {
                 guard gen == generation else { return }
                 let known = Set(results.map(\.key))
                 let fresh = page.results.filter { !known.contains($0.key) }
-                results += fresh; added = fresh.count; continuation = page.continuation
+                results += fresh; added = fresh.count; continuation = page.continuation == c ? nil : page.continuation
             } catch { guard gen == generation else { return }; self.error = GTError.text(error); return }
         }
     }

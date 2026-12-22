@@ -101,15 +101,21 @@ public actor LocalLibrary {
     private let nowMs: @Sendable () -> Int64
     private var data: Snapshot
     private var savesSincePrune = 0
-    /// Datei vorhanden, aber nicht lesbar: vor dem ersten Überschreiben als `<name>.corrupt` beiseitelegen.
+    /// Datei vorhanden, aber nicht dekodierbar: vor dem ersten Überschreiben als `<name>.corrupt` beiseitelegen.
     private var keepCorruptFile = false
+    /// Datei vorhanden, aber gerade nicht lesbar (z. B. Dateischutz): dann wird nichts gespeichert.
+    private var readOnly = false
     private var listeners: [UUID: AsyncStream<Void>.Continuation] = [:]
 
     /// [file] = `nil` hält alles nur im Speicher (Tests, Vorschau).
     public init(file: URL? = nil, nowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
         self.file = file; self.nowMs = nowMs
-        if let file, let raw = try? Data(contentsOf: file), let decoded = try? JSONDecoder().decode(Snapshot.self, from: raw) { data = decoded }
-        else { data = Snapshot(); keepCorruptFile = file.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+        data = Snapshot()
+        guard let file else { return }
+        do {
+            guard let raw = try Self.readIfPresent(file) else { return }
+            if let decoded = try? JSONDecoder().decode(Snapshot.self, from: raw) { data = decoded } else { keepCorruptFile = true }
+        } catch { readOnly = true }
     }
 
     /// Meldet jede Änderung (Oberflächen laden dann neu).
@@ -123,7 +129,7 @@ public actor LocalLibrary {
     private func removeListener(_ id: UUID) { listeners[id] = nil }
 
     private func commit() {
-        if let file {
+        if let file, !readOnly {
             do {
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 if keepCorruptFile {
@@ -134,6 +140,15 @@ public actor LocalLibrary {
             } catch { /* nicht speicherbar: Zustand bleibt im Speicher, nächste Änderung versucht es erneut */ }
         }
         listeners.values.forEach { $0.yield() }
+    }
+
+    /// `nil`: keine Datei. Wirft, wenn sie vorhanden, aber nicht lesbar ist.
+    static func readIfPresent(_ file: URL) throws -> Data? {
+        do { return try Data(contentsOf: file) }
+        catch {
+            if FileManager.default.fileExists(atPath: file.path) { throw error }
+            return nil
+        }
     }
 
     /// Legt die unlesbare Datei als `<name>.corrupt` ab (nur eine Kopie, eine ältere wird ersetzt).

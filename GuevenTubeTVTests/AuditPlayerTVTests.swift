@@ -13,6 +13,16 @@ final class AuditPlayerTVTests: XCTestCase {
         PlaybackPlan(source: .audioOnly(url: url), qualityLabel: "T", userAgent: "UA/1", throttled: false, isLive: false)
     }
 
+    /// Apple TV ohne PO-Token: Nur-Ton mit HLS-Adresse beginnt mit HLS (auf dem iPhone ist HLS erst der Notweg).
+    func testAudioOnlyWithHlsFallbackStartsWithHlsOnTV() {
+        let pm = PlayerManager()
+        var p = plan("\(dead)/ton")
+        p.hlsFallbackUrl = "\(dead)/hls"
+        pm.play(p)
+        XCTAssertEqual(pm.plan?.source, .hls(url: "\(dead)/hls"))
+        pm.stop()
+    }
+
     /// 25 schnelle Wechsel: am Ende genau ein sauberer Leerlauf, kein Item, keine Sperrbildschirm-Infos.
     func testRapidPlayStopCyclesLeaveNoItemOrNowPlaying() {
         let pm = PlayerManager()

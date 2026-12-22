@@ -5,6 +5,7 @@ import GuevenCore
 struct SongQueueActions: View {
     let song: MusicSong
     @ObservedObject var music: MusicModel
+    @ObservedObject var gate = KidsGate.shared
     var body: some View {
         Button { music.playNext(song) } label: { Label("Als Nächstes spielen", systemImage: "text.line.first.and.arrowtriangle.forward") }
         Button { music.enqueue(song) } label: { Label("Zur Warteschlange hinzufügen", systemImage: "text.line.last.and.arrowtriangle.forward") }
@@ -12,7 +13,7 @@ struct SongQueueActions: View {
             if music.playlists.isEmpty { Text("Noch keine Playlist (Mediathek → Musik)") }
             ForEach(music.playlists, id: \.id) { p in Button(p.name) { music.add(song, toPlaylist: p.id) } }
         } label: { Label("Zu Playlist hinzufügen", systemImage: "text.badge.plus") }
-        if let url = ShareURL.music(song.videoId) { ShareLink(item: url) { Label("Link teilen", systemImage: "square.and.arrow.up") } }
+        if !gate.active, let url = ShareURL.music(song.videoId) { ShareLink(item: url) { Label("Link teilen", systemImage: "square.and.arrow.up") } }
     }
 }
 
@@ -109,6 +110,7 @@ struct MusicPlaylistDetailView: View {
     @EnvironmentObject var music: MusicModel
     let playlist: LocalPlaylistWithCount
     @State private var songs: [MusicSong] = []
+    @ObservedObject private var gate = KidsGate.shared
     @StateObject private var downloads = DownloadsModel()
     private let library = AppEnvironment.shared.library
 
@@ -118,14 +120,14 @@ struct MusicPlaylistDetailView: View {
                 Text("Die Playlist ist leer. Titel lange drücken → „Zu Playlist hinzufügen“.").foregroundStyle(GT.secondaryText)
             } else {
                 Button { music.play(songs, index: 0) } label: { Label("Alle abspielen", systemImage: "play.fill") }
-                Button { downloads.enqueue(songs: songs) } label: { Label("Alle herunterladen (\(songs.count))", systemImage: "arrow.down.circle") }
+                if !gate.active { Button { downloads.enqueue(songs: songs) } label: { Label("Alle herunterladen (\(songs.count))", systemImage: "arrow.down.circle") } }
             }
             ForEach(songs, id: \.videoId) { s in
                 Button { music.play(songs, index: songs.firstIndex(of: s) ?? 0) } label: { MusicSongRow(song: s) }.buttonStyle(.plain)
                     .swipeActions { Button("Entfernen", role: .destructive) { Task { await library.remove(videoId: s.videoId, from: playlist.id); await reload() } } }
                     .contextMenu {
                         SongQueueActions(song: s, music: music)
-                        Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }
+                        if !gate.active { Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") } }
                     }
             }
         }
@@ -143,6 +145,7 @@ struct MusicHistoryView: View {
     @EnvironmentObject var music: MusicModel
     @State private var songs: [MusicSong] = []
     @State private var confirmClear = false
+    @ObservedObject private var gate = KidsGate.shared
     @StateObject private var downloads = DownloadsModel()
     private let library = AppEnvironment.shared.library
 
@@ -155,7 +158,7 @@ struct MusicHistoryView: View {
                 Button { music.play(songs, index: songs.firstIndex(of: s) ?? 0) } label: { MusicSongRow(song: s) }.buttonStyle(.plain)
                     .contextMenu {
                         SongQueueActions(song: s, music: music)
-                        Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }
+                        if !gate.active { Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") } }
                     }
             }
         }

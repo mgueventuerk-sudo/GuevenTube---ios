@@ -16,6 +16,8 @@ struct TVSearchView: View {
     @State private var error: String?
     @State private var generation = 0
     @State private var debounce: Task<Void, Never>?
+    /// „Zuletzt gesucht“ sucht sofort: die dadurch geänderte Eingabe nicht nach der Tipp-Pause ein zweites Mal suchen.
+    @State private var alreadySearching: String?
     private let library = AppEnvironment.shared.library
     private let columns = [GridItem(.adaptive(minimum: 420), spacing: 40)]
 
@@ -27,19 +29,19 @@ struct TVSearchView: View {
                     if !searched, query.isEmpty, !recent.isEmpty {
                         Text("Zuletzt gesucht").tvSection()
                         ForEach(recent, id: \.self) { r in
-                            Button { query = r; debounce?.cancel(); Task { await run(r, record: true) } } label: { Label(r, systemImage: "clock.arrow.circlepath").frame(maxWidth: .infinity, alignment: .leading).padding(10) }
+                            Button { alreadySearching = r; query = r; debounce?.cancel(); Task { await run(r, record: true) } } label: { Label(r, systemImage: "clock.arrow.circlepath").frame(maxWidth: .infinity, alignment: .leading).padding(10) }
                                 .buttonStyle(TVRowStyle())
                         }
                     }
                     if scope != .videos, !songs.isEmpty {
                         let shown = scope == .all ? Array(songs.prefix(8)) : songs
-                        Text("Musik").tvSection()
+                        Text("Musik").tvSection().accessibilityIdentifier("suche.musik")
                         ForEach(Array(shown.enumerated()), id: \.offset) { i, s in
                             TVSongRow(song: s) { music.play(shown, index: i) }
                         }
                     }
                     if scope != .music, !videos.isEmpty {
-                        Text("Videos").tvSection()
+                        Text("Videos").tvSection().accessibilityIdentifier("suche.videos")
                         LazyVGrid(columns: columns, alignment: .leading, spacing: 40) {
                             ForEach(videos, id: \.videoId) { TVVideoCard(item: $0) }
                         }
@@ -57,6 +59,8 @@ struct TVSearchView: View {
             .onSubmit(of: .search) { debounce?.cancel(); Task { await run(query, record: true) } }
             .onChange(of: query) { _, new in
                 debounce?.cancel()
+                if new == alreadySearching { alreadySearching = nil; return }
+                alreadySearching = nil
                 if new.isEmpty { generation += 1; videos = []; songs = []; error = nil; searched = false; loading = false; return }
                 // Die tvOS-Tastatur löst oft kein „Suchen“ aus: nach kurzer Tipp-Pause von selbst suchen.
                 debounce = Task {
@@ -98,6 +102,6 @@ struct TVSearchView: View {
                 }
             }
             videos = found; searched = true
-        } catch { guard gen == generation else { return }; self.error = GTError.text(error); searched = true }
+        } catch { guard gen == generation, !Task.isCancelled else { return }; self.error = GTError.text(error); searched = true }
     }
 }

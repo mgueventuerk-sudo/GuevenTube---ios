@@ -11,6 +11,8 @@ struct RemoteView: View {
     @State private var skipNextTextChange = false
     @State private var forgetting: PairedDevice?
     @State private var confirmClearQueue = false
+    @State private var scannedBadCode = false
+    @State private var showBadCode = false
 
     var body: some View {
         List {
@@ -28,11 +30,15 @@ struct RemoteView: View {
         }
         .task { link.startDiscovery() }
         .onDisappear { link.stopDiscovery() }
-        .sheet(isPresented: $scanning) {
+        .alert("Kein Kopplungs-Code", isPresented: $showBadCode) {
+            Button("OK", role: .cancel) {}
+        } message: { Text("Dieser QR-Code stammt nicht vom Fernseher. Am Fernseher GuevenTube öffnen und den dort gezeigten Code scannen.") }
+        // Erst nach dem Schließen des Blatts melden, sonst verwirft SwiftUI den Hinweis.
+        .sheet(isPresented: $scanning, onDismiss: { if scannedBadCode { scannedBadCode = false; showBadCode = true } }) {
             NavigationStack {
                 QRScannerView { code in
                     scanning = false
-                    if let r = LinkPairUri.parse(code) { link.pair(with: r) }
+                    if let r = LinkPairUri.parse(code) { link.pair(with: r) } else { scannedBadCode = true }
                 }
                 .ignoresSafeArea()
                 .navigationTitle("QR-Code scannen").navigationBarTitleDisplayMode(.inline)
@@ -189,6 +195,7 @@ struct QRScannerView: UIViewControllerRepresentable {
         /// Starten und Stoppen laufen auf derselben seriellen Queue (beides blockiert und darf sich nicht überholen).
         private let sessionQueue = DispatchQueue(label: "GuevenTube.QRScanner.session")
         private var done = false
+        private var configured = false
 
         override func viewDidLoad() {
             super.viewDidLoad()
@@ -210,7 +217,8 @@ struct QRScannerView: UIViewControllerRepresentable {
             let layer = AVCaptureVideoPreviewLayer(session: session)
             layer.frame = view.bounds; layer.videoGravity = .resizeAspectFill
             view.layer.addSublayer(layer)
-            sessionQueue.async { [session] in session.startRunning() }
+            configured = true
+            startSession()
         }
 
         private func showDenied() {
@@ -222,6 +230,16 @@ struct QRScannerView: UIViewControllerRepresentable {
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
             view.layer.sublayers?.compactMap { $0 as? AVCaptureVideoPreviewLayer }.forEach { $0.frame = view.bounds }
+        }
+
+        private func startSession() {
+            sessionQueue.async { [session] in if !session.isRunning { session.startRunning() } }
+        }
+
+        /// Nach einer abgebrochenen Wischgeste läuft die Kamera wieder an.
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            if configured { startSession() }
         }
 
         override func viewWillDisappear(_ animated: Bool) {

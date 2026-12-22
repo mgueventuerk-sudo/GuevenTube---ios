@@ -13,9 +13,13 @@ public struct PinAttempts: Equatable, Sendable {
     public var lockedUntilMs: Int64 = 0
     /// Monotone Laufzeit (ms seit Systemstart) beim Beginn der Sperre; `nil` bei älteren Zählern.
     public var lockedAtUptimeMs: Int64?
+    /// Kennung des Systemstarts, zu dem [lockedAtUptimeMs] gehört; `nil`, wenn unbekannt.
+    public var lockedBootId: String?
 
-    public init(failures: Int = 0, lockouts: Int = 0, lockedUntilMs: Int64 = 0, lockedAtUptimeMs: Int64? = nil) {
+    public init(failures: Int = 0, lockouts: Int = 0, lockedUntilMs: Int64 = 0, lockedAtUptimeMs: Int64? = nil,
+                lockedBootId: String? = nil) {
         self.failures = failures; self.lockouts = lockouts; self.lockedUntilMs = lockedUntilMs; self.lockedAtUptimeMs = lockedAtUptimeMs
+        self.lockedBootId = lockedBootId
     }
 
     public static func lockDurationMs(level: Int) -> Int64 {
@@ -25,37 +29,41 @@ public struct PinAttempts: Equatable, Sendable {
 
     /// Verbleibende Sperrzeit; höchstens die Dauer der aktuellen Stufe (zurückgestellte Uhr ≠ Dauersperre).
     /// Mit [uptime] muss die Dauer zusätzlich nach der monotonen Laufzeit vergangen sein (vorgestellte Uhr hebt die Sperre
-    /// nicht auf). Ist die Laufzeit kleiner als beim Sperren, lag ein Neustart dazwischen: dann zählt nur die Wanduhr.
-    public func remainingLockMs(now: Int64, uptime: Int64? = nil) -> Int64 {
+    /// nicht auf). Nach einem Neustart (andere Startkennung oder kleinere Laufzeit) zählt nur die Wanduhr.
+    public func remainingLockMs(now: Int64, uptime: Int64? = nil, bootId: String? = nil) -> Int64 {
         let cap = lockouts > 0 ? Self.lockDurationMs(level: lockouts) : 0
         let wall = min(max(lockedUntilMs - now, 0), cap)
-        guard let uptime, let start = lockedAtUptimeMs, uptime >= start else { return wall }
+        guard let uptime, let start = lockedAtUptimeMs, uptime >= start, lockedBootId == bootId else { return wall }
         return max(wall, max(cap - (uptime - start), 0))
     }
 
-    public func afterFailure(now: Int64, uptime: Int64? = nil) -> PinAttempts {
+    public func afterFailure(now: Int64, uptime: Int64? = nil, bootId: String? = nil) -> PinAttempts {
         let failed = failures + 1
         if failed < Self.maxFailures { var copy = self; copy.failures = failed; return copy }
         let level = lockouts + 1
-        return PinAttempts(failures: 0, lockouts: level, lockedUntilMs: now + Self.lockDurationMs(level: level), lockedAtUptimeMs: uptime)
+        return PinAttempts(failures: 0, lockouts: level, lockedUntilMs: now + Self.lockDurationMs(level: level), lockedAtUptimeMs: uptime,
+                           lockedBootId: uptime == nil ? nil : bootId)
     }
 
-    /// `fehler:sperren:bis` und, falls bekannt, `:laufzeitBeimSperren`.
+    /// `fehler:sperren:bis` und, falls bekannt, `:laufzeitBeimSperren[:startkennung]`.
     public func encode() -> String {
         let base = "\(failures):\(lockouts):\(lockedUntilMs)"
-        return lockedAtUptimeMs.map { "\(base):\($0)" } ?? base
+        guard let up = lockedAtUptimeMs else { return base }
+        return lockedBootId.map { "\(base):\(up):\($0)" } ?? "\(base):\(up)"
     }
 
     /// Unlesbarer Zähler gilt nicht als „keine Fehler“: der nächste Fehlversuch sperrt (fail-closed).
     public static func decode(_ raw: String?) -> PinAttempts {
         guard let raw else { return PinAttempts() }
-        let fields = raw.split(separator: ":", omittingEmptySubsequences: false)
+        var fields = raw.split(separator: ":", omittingEmptySubsequences: false)
+        var bootId: String?
+        if fields.count == 5, UUID(uuidString: String(fields[4])) != nil { bootId = String(fields.removeLast()) }
         let parts = fields.compactMap { Int64($0) }
         if !(3...4).contains(fields.count) || parts.count != fields.count || parts.contains(where: { $0 < 0 }) {
             return PinAttempts(failures: maxFailures - 1)
         }
         return PinAttempts(failures: Int(min(parts[0], Int64(maxFailures))), lockouts: Int(min(parts[1], maxLevel)), lockedUntilMs: parts[2],
-                           lockedAtUptimeMs: parts.count == 4 ? parts[3] : nil)
+                           lockedAtUptimeMs: parts.count == 4 ? parts[3] : nil, lockedBootId: bootId)
     }
 }
 
@@ -90,15 +98,42 @@ public actor ProfileLock {
 
     private let store: ProfileLockStore
     private let clock: @Sendable () -> Int64
-    /// Monotone Laufzeit in ms (läuft unabhängig von der einstellbaren Uhr, beginnt beim Systemstart neu).
+    /// Monotone Laufzeit in ms inklusive Ruhezustand (unabhängig von der einstellbaren Uhr, beginnt beim Systemstart neu).
     private let uptime: @Sendable () -> Int64
+    private let bootId: @Sendable () -> String?
     private let gate = AsyncLimiter(1)
     private let iterations: Int
 
     public init(store: ProfileLockStore, clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
-                uptime: @escaping @Sendable () -> Int64 = { Int64(ProcessInfo.processInfo.systemUptime * 1000) },
+                uptime: @escaping @Sendable () -> Int64 = { ProfileLock.continuousUptimeMs() },
+                bootId: @escaping @Sendable () -> String? = { ProfileLock.systemBootId() },
                 iterations: Int = ProfileLock.defaultIterations) {
-        self.store = store; self.clock = clock; self.uptime = uptime; self.iterations = iterations
+        self.store = store; self.clock = clock; self.uptime = uptime; self.bootId = bootId; self.iterations = iterations
+    }
+
+    /// `ProcessInfo.systemUptime` steht im Ruhezustand still, diese Uhr nicht.
+    public static func continuousUptimeMs() -> Int64 {
+        var time = timespec()
+        #if canImport(Darwin)
+        clock_gettime(CLOCK_MONOTONIC_RAW, &time)
+        #else
+        clock_gettime(CLOCK_BOOTTIME, &time)
+        #endif
+        return Int64(time.tv_sec) * 1000 + Int64(time.tv_nsec) / 1_000_000
+    }
+
+    /// Kennung des laufenden Systemstarts; `nil`, wenn das System sie nicht herausgibt.
+    public static func systemBootId() -> String? {
+        #if canImport(Darwin)
+        var size = 0
+        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 1 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctlbyname("kern.bootsessionuuid", &buffer, &size, nil, 0) == 0 else { return nil }
+        let text = String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
+        #else
+        let text = (try? String(contentsOfFile: "/proc/sys/kernel/random/boot_id", encoding: .utf8)) ?? ""
+        #endif
+        return UUID(uuidString: text.trimmingCharacters(in: .whitespacesAndNewlines))?.uuidString
     }
 
     /// Auch ein gerade nicht entschlüsselbarer Eintrag zählt als gesetzte PIN.
@@ -145,9 +180,9 @@ public actor ProfileLock {
             }
             return .ok
         }
-        let now = clock(), up = uptime()
+        let now = clock(), up = uptime(), boot = bootId()
         let attempts = PinAttempts.decode(await store.plain(Self.keyAttempts))
-        let remaining = attempts.remainingLockMs(now: now, uptime: up)
+        let remaining = attempts.remainingLockMs(now: now, uptime: up, bootId: boot)
         if remaining > 0 { return .locked(seconds: remaining / 1000 + 1) }
         let parts = stored.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 2, let salt = Self.unhex(parts[0]), let expected = Self.unhex(parts[1]), !salt.isEmpty, !expected.isEmpty else {
@@ -157,7 +192,7 @@ public actor ProfileLock {
             if attempts != PinAttempts() { await store.putPlain([Self.keyAttempts: nil]) }
             return .ok
         }
-        await store.putPlain([Self.keyAttempts: attempts.afterFailure(now: now, uptime: up).encode()])
+        await store.putPlain([Self.keyAttempts: attempts.afterFailure(now: now, uptime: up, bootId: boot).encode()])
         return .wrong
     }
 

@@ -40,7 +40,8 @@ struct TranscriptView: View {
                         .accessibilityLabel("Transkript kopieren")
                 }
             }
-            .task { await load() }
+            // Videowechsel bei offenem Blatt: neu laden (die Untertitel kommen erst nach der Auflösung).
+            .task(id: "\(app.current?.videoId ?? "")|\(app.captions.count)") { await load() }
         }
     }
 
@@ -52,14 +53,16 @@ struct TranscriptView: View {
     }
 
     private func load() async {
+        lines = []; error = nil
         guard let track = Transcript.pickTrack(app.captions, preferredLanguage: Locale.current.language.languageCode?.identifier),
               let url = Transcript.json3URL(track) else { error = "Für dieses Video gibt es keine Untertitel."; return }
         loading = true; defer { loading = false }
         do {
             let response = try await app.env.transport.send(HTTPRequest(url: url))
+            guard !Task.isCancelled else { return }
             guard response.isSuccessful else { error = "Untertitel nicht abrufbar (HTTP \(response.code))."; return }
             lines = Transcript.parseJson3(response.text)
             if lines.isEmpty { error = "Das Transkript ist leer." }
-        } catch { self.error = "Untertitel nicht abrufbar." }
+        } catch { if !Task.isCancelled { self.error = "Untertitel nicht abrufbar." } }
     }
 }

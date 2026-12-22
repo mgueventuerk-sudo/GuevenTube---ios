@@ -181,13 +181,23 @@ final class DownloadsTests: XCTestCase {
         await repo.resumePending(); XCTAssertEqual(Array(sched.scheduled.dropFirst(before)), [3, 4])
     }
 
-    func testDeleteCancelsOnlyUnfinishedDownloads() async {
+    func testDeleteAlwaysCancels() async {
         let store = DownloadStore(), sched = FakeScheduler()
         let repo = DownloadRepository(store: store, scheduler: sched, nowMs: { 1 })
         await repo.enqueue([DownloadRequestItem(videoId: "a", title: "A"), DownloadRequestItem(videoId: "b", title: "B")], quality: .audioOnly)
         await store.setDone(2, location: "B.m4a", bytes: 1, now: 2)
         await repo.delete(await store.get(1)!); await repo.delete(await store.get(2)!)
-        XCTAssertEqual(sched.cancelled, [1], "laufender Auftrag wird gestoppt, fertiger nicht")
+        XCTAssertEqual(sched.cancelled, [1, 2], "auch bei veraltetem Stand wird gestoppt")
+    }
+
+    func testUnreadableStoreFileIsNeitherMovedNorOverwritten() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dl\(UUID().uuidString)"); defer { try? FileManager.default.removeItem(at: dir) }
+        // Ein Ordner an der Stelle der Datei: vorhanden, aber nicht lesbar.
+        let f = dir.appendingPathComponent("d.json")
+        try FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
+        await DownloadStore(file: f).insert(DownloadRecord(id: 0, videoId: "v", title: "T", kind: .video, qualityLabel: "Q", status: .queued, createdAt: 1, updatedAt: 1))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: f.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("d.json.corrupt").path))
     }
 
     func testUpdatesStream() async {

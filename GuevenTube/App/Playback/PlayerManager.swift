@@ -59,8 +59,15 @@ final class PlayerManager: ObservableObject {
         // sonst zeigen Play-Taste, Sperrbildschirm und Kindermodus-Zeitzähler etwas Falsches.
         statusObserver = player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).sink { [weak self] status in
             guard let self else { return }
-            if status == .paused, self.state == .playing { self.state = .paused; self.publishNowPlaying() }
-            else if status == .playing, self.state == .paused { self.state = .playing; self.publishNowPlaying() }
+            // Sperre (Kindermodus): auch Starts an der App vorbei (System-Player, Bild-in-Bild) sofort anhalten.
+            if status != .paused, self.isBlocked { self.player.pause(); return }
+            if status == .paused {
+                if self.state == .playing { self.systemPausedAt = Date(); self.state = .paused; self.publishNowPlaying() }
+            } else if status == .playing, self.player.timeControlStatus == .playing {
+                // Auch ein Start über die System-Oberfläche heißt: Es soll spielen (Fortsetzen nach Unterbrechungen).
+                self.wantsPlayback = true; self.systemPausedAt = nil
+                if self.state == .paused || self.state == .ready || self.state == .ended { self.state = .playing; self.publishNowPlaying() }
+            }
         }
         configureRemoteCommands()
         // Der Audio-Dienst des Systems wurde neu gestartet (selten): Sitzung neu aktivieren und denselben Weg an derselben Stelle neu starten.
@@ -78,7 +85,13 @@ final class PlayerManager: ObservableObject {
         interruptionObserver = NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
             .receive(on: DispatchQueue.main).sink { [weak self] n in
                 guard let self, let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                      AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
+                      let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+                if type == .began {
+                    // War schon länger vorher über die System-Oberfläche pausiert: danach nicht von selbst weiterspielen.
+                    if let t = self.systemPausedAt, Date().timeIntervalSince(t) > 1 { self.wantsPlayback = false }
+                    return
+                }
+                guard type == .ended else { return }
                 let opts = (n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt).map(AVAudioSession.InterruptionOptions.init(rawValue:)) ?? []
                 // Nur fortsetzen, wenn vor der Unterbrechung gespielt wurde (nicht nach einer Pause durch Nutzer oder Kindermodus).
                 if opts.contains(.shouldResume), self.state == .paused, self.wantsPlayback {
@@ -95,7 +108,12 @@ final class PlayerManager: ObservableObject {
 
     // MARK: Steuerung
 
-    func play(_ plan: PlaybackPlan, startAtMs: Int64 = 0, info: NowPlaying? = nil, resolveNote: String? = nil, resolveMs: Int = 0) {
+    func play(_ plan: PlaybackPlan, startAtMs: Int64 = 0, info: NowPlaying? = nil, resolveNote: String? = nil, resolveMs: Int = 0,
+              audioOnly: Bool = false) {
+        // Nach `prepare` bleibt eine während des Auflösens gedrückte Pause erhalten.
+        if !prepared { wantsPlayback = true }
+        prepared = false
+        audioOnlyRequested = audioOnly || plan.source.isAudioOnly
         startedAt = Date(); lastResolveMs = resolveMs; startTiming = nil
         // Ohne aktive Sitzung bricht die Wiedergabe im Hintergrund und bei gesperrtem Bildschirm ab.
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -135,6 +153,25 @@ final class PlayerManager: ObservableObject {
         }
         diagnosedOnce = false
         start(first, startAtMs: startAtMs, info: info)
+    }
+
+    /// Ein anderer Titel wird aufgelöst: alten Ton, Ladevorgang, Stand und Plan verwerfen, damit nichts davon beim neuen landet.
+    func prepare(startAtMs: Int64 = 0) {
+        loadTask?.cancel(); watchdog?.cancel(); alternatives = []; hlsMaxHeight = nil
+        startGeneration += 1
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        itemObservers.removeAll()
+        plan = nil; info = nil; durationDiag = nil; startTiming = nil
+        state = .loading
+        positionMs = startAtMs; durationMs = 0; streamDurationMs = 0
+        wantsPlayback = true; prepared = true
+    }
+
+    /// Die Auflösung nach `prepare` ist endgültig gescheitert: nicht im Ladezustand hängen bleiben.
+    func abortPrepare() {
+        prepared = false
+        if plan == nil, state == .loading { state = .idle }
     }
 
     /// Weitere Wege, falls der erste fehlschlägt oder nicht rechtzeitig startet (HLS/Zusammensetzen, dann schlechtere Stufen).
@@ -311,7 +348,19 @@ final class PlayerManager: ObservableObject {
 
     /// `true`, solange die App spielen will (nicht vom Nutzer/Kindermodus pausiert): entscheidet über das Fortsetzen nach Unterbrechungen.
     private var wantsPlayback = false
-    func resume() { wantsPlayback = true; player.play(); if state == .paused || state == .ready { state = .playing } }
+    private var prepared = false
+    private var audioOnlyRequested = false
+    /// Zeitpunkt der letzten Pause, die nicht aus der App kam.
+    private var systemPausedAt: Date?
+    /// Gesperrt (Kindermodus): laden ja, abspielen nein – egal über welchen Weg.
+    var isBlocked = false { didSet { if isBlocked { pause() } } }
+    func resume() {
+        guard !isBlocked else { return }
+        // Am Ende hilft nur ein Sprung an den Anfang.
+        if state == .ended { seek(toMs: 0) }
+        wantsPlayback = true; systemPausedAt = nil; player.play()
+        if state == .paused || state == .ready { state = .playing }
+    }
     func pause() { wantsPlayback = false; player.pause(); if state == .playing { state = .paused } }
     func toggle() { state == .playing ? pause() : resume() }
 
@@ -320,6 +369,7 @@ final class PlayerManager: ObservableObject {
         // Nie vor dem Ziel landen (SponsorBlock-Sprung darf nicht im Segment enden), aber bis 1 s danach: schneller.
         player.seek(to: t, toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600))
         positionMs = ms
+        if state == .ended { state = .paused }
     }
 
     func skip(byMs delta: Int64) {
@@ -335,7 +385,7 @@ final class PlayerManager: ObservableObject {
         player.pause()
         player.replaceCurrentItem(with: nil)
         itemObservers.removeAll()
-        wantsPlayback = false
+        wantsPlayback = false; prepared = false; systemPausedAt = nil
         plan = nil; info = nil; state = .idle; positionMs = 0; durationMs = 0; streamDurationMs = 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         // Andere Apps dürfen wieder laut werden (schlägt fehl, solange noch Ton läuft: dann egal).
@@ -389,6 +439,11 @@ final class PlayerManager: ObservableObject {
     private func attach(_ item: AVPlayerItem, startAtMs: Int64, generation: Int) {
         itemObservers.removeAll()
         if let h = hlsMaxHeight { item.preferredMaximumResolution = CGSize(width: Double(h) * 16 / 9, height: Double(h)) }
+        // Nur Ton über HLS: kleines Bild laden (360p, darunter liefert YouTube nur schwächeren Ton).
+        if audioOnlyRequested {
+            item.preferredMaximumResolution = CGSize(width: 640, height: 360)
+            item.preferredPeakBitRate = 1_000_000
+        }
         item.publisher(for: \.status).receive(on: DispatchQueue.main).sink { [weak self] status in
             guard let self else { return }
             switch status {
@@ -412,9 +467,12 @@ final class PlayerManager: ObservableObject {
                 }
                 // play() wartet, bis AVPlayer glaubt, ohne Stocken bis zum Ende zu kommen; bei googlevideo dauert das oft Sekunden.
                 // ExoPlayer (Android) startet nach 1 s Puffer. playImmediately startet, sobald etwas abspielbar ist.
-                self.player.playImmediately(atRate: self.player.defaultRate > 0 ? self.player.defaultRate : 1)
-                self.wantsPlayback = true
-                self.state = .playing
+                if self.wantsPlayback, !self.isBlocked {
+                    self.player.playImmediately(atRate: self.player.defaultRate > 0 ? self.player.defaultRate : 1)
+                    self.state = .playing
+                } else {
+                    self.state = .paused
+                }
                 if self.startTiming == nil {
                     self.startTiming = "Auflösung \(self.lastResolveMs) ms · Start \(Int(Date().timeIntervalSince(self.startedAt) * 1000)) ms · Strom \(self.streamDurationMs / 1000) s"
                 }
@@ -453,7 +511,8 @@ final class PlayerManager: ObservableObject {
     }
 
     private func tick(_ t: CMTime) {
-        guard t.isNumeric, t.seconds.isFinite else { return }
+        // Ohne Item meldet der Zeitgeber 0 und überschriebe die vorgemerkte Startstelle.
+        guard player.currentItem != nil, t.isNumeric, t.seconds.isFinite else { return }
         positionMs = Int64(t.seconds * 1000)
         if state == .playing { onPosition?(positionMs) }
         // Das System rechnet die Position selbst weiter: nur bei Sprung, Tempo-/Zustandswechsel oder alle 10 s neu schreiben.
@@ -524,7 +583,10 @@ final class PlayerManager: ObservableObject {
             }
             remoteTargets.append((cmd, target))
         }
-        add(c.playCommand) { [weak self] _ in self?.resume(); return .success }
+        add(c.playCommand) { [weak self] _ in
+            if self?.isBlocked == true { return .commandFailed }
+            self?.resume(); return .success
+        }
         add(c.pauseCommand) { [weak self] _ in self?.pause(); return .success }
         add(c.togglePlayPauseCommand) { [weak self] _ in self?.toggle(); return .success }
         add(c.nextTrackCommand) { [weak self] _ in

@@ -12,6 +12,7 @@ struct ChannelView: View {
     @State private var subscribed = false
     /// Läuft gerade `open(_:)`: weitere Tipps starten die Wiedergabe nicht mehrfach.
     @State private var opening = false
+    @ObservedObject private var gate = KidsGate.shared
     @StateObject private var downloads = DownloadsModel()
     private let library = AppEnvironment.shared.library
 
@@ -28,7 +29,7 @@ struct ChannelView: View {
                 .buttonStyle(.plain).frame(minHeight: GT.Metric.touch)
                 Spacer()
                 let videos = shelves.flatMap(\.items).filter { !$0.isLive }
-                if !videos.isEmpty {
+                if !videos.isEmpty, !gate.active {
                     DownloadQualityMenu(title: "\(Set(videos.map(\.videoId)).count) Videos laden") { downloads.enqueue(videos, quality: $0) }
                         .font(.subheadline.weight(.semibold))
                 }
@@ -51,6 +52,7 @@ struct ChannelView: View {
         .navigationTitle(channel.name)
         .navigationBarTitleDisplayMode(.inline)
         .downloadNotice(downloads)
+        .noticeBanner()
         .task { subscribed = await library.isSubscribed(channel.channelId); if shelves.isEmpty { await first() } }
     }
 

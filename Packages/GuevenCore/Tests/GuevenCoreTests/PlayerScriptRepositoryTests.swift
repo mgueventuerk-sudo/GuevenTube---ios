@@ -81,6 +81,26 @@ final class PlayerScriptRepositoryTests: XCTestCase {
         XCTAssertEqual(left, ["aaaaaaa2.js", "aaaaaaa3.js"])
     }
 
+    func testCancelledWaiterDoesNotWaitForRunningFetch() async throws {
+        struct SlowTransport: HTTPTransport {
+            func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+                try await Task.sleep(nanoseconds: 2_000_000_000)
+                return HTTPResponse(code: 503)
+            }
+        }
+        let r = PlayerScriptRepository(transport: SlowTransport(), directory: dir())
+        let busy = Task { try? await r.currentPlayerId() }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let waiter = Task { try await r.currentPlayerId() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        let started = Date()
+        waiter.cancel()
+        do { _ = try await waiter.value; XCTFail() } catch is CancellationError {}
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1.0)
+        busy.cancel()
+        _ = await busy.value
+    }
+
     func testConcurrentCallsFetchOnce() async throws {
         let net = FakeTransport([ok(script), ok(script)])
         let r = PlayerScriptRepository(transport: net, directory: dir())

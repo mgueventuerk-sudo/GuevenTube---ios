@@ -218,9 +218,10 @@ final class GuevenTubeUITests: XCTestCase {
 
     func testIdleMemoryAndCPU() {
         let app = launch(["-tab", "0"])
-        _ = app.tabBars.buttons["Start"].waitForExistence(timeout: 20)
+        XCTAssertTrue(app.tabBars.buttons["Start"].waitForExistence(timeout: 20), "App startet nicht bis zur Tab-Leiste")
         let o = XCTMeasureOptions(); o.iterationCount = 3
         measure(metrics: [XCTMemoryMetric(application: app), XCTCPUMetric(application: app)], options: o) { Thread.sleep(forTimeInterval: 8) }
+        XCTAssertEqual(app.state, .runningForeground)
     }
 
     func testLaunchPerformance() {

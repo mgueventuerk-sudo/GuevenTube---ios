@@ -43,6 +43,16 @@ final class LiveChatSessionTests: XCTestCase {
         XCTAssertEqual(last?.last, "m59")
     }
 
+    func testTrimmingSeenIdsKeepsBufferedMessagesDeduplicated() async {
+        let rec = Recorder()
+        let ids = (0...LiveChatSession.maxSeenIds).map { "m\($0)" }
+        let pages = ["T0": page(ids: ids, next: "T1"), "T1": page(ids: ["m\(LiveChatSession.maxSeenIds)"], next: nil)]
+        await LiveChatSession(startToken: "T0").run(fetch: { pages[$0]! }, sleep: { _ in }, onUpdate: { await rec.update($0) })
+        let last = await rec.updates.last
+        XCTAssertEqual(last?.count, LiveChatSession.maxMessages)
+        XCTAssertEqual(Set((last ?? [])).count, LiveChatSession.maxMessages)
+    }
+
     func testStopsAfterFiveConsecutiveFailuresWithGrowingBackoff() async {
         struct Boom: Error {}
         let rec = Recorder()

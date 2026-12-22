@@ -245,6 +245,23 @@ final class StreamResolverTests: XCTestCase {
         XCTAssertFalse(s.endpoint.callLabels.last!.hasPrefix("visionos"))
     }
 
+    func testRejectRouteDuringResolutionDoesNotReuseOrCacheStaleResult() async throws {
+        let noN = directNoN
+        var slow = ResolverTimings(); slow.hedgeDelayMs = 5_000
+        let s = make({ _, _, _, _ in
+            try await Task.sleep(nanoseconds: 100_000_000)
+            return self.playable(formats: noN)
+        }, timings: slow)
+        let stale = Task { try await s.resolver.resolve("vid12345678") }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        await s.resolver.rejectRoute(videoId: "vid12345678", routeLabel: "visionOS")
+        _ = try await stale.value
+        let early = await s.resolver.cached("vid12345678")
+        XCTAssertNil(early, "verworfene Auflösung wird nicht gemerkt")
+        let fresh = try await s.resolver.resolve("vid12345678")
+        XCTAssertNotEqual(fresh.clientLabel, "visionOS")
+    }
+
     func testAllRoutesFailingReportsReasonProtocolAndKinds() async {
         let s = make({ profile, _, _, _ in
             if profile.id == "visionos" { return self.unplayable("LOGIN_REQUIRED", "Sign in to confirm you’re not a bot") }
@@ -281,16 +298,17 @@ final class StreamResolverTests: XCTestCase {
     func testBotCheckRetryUsesStreamingTokenOfFreshVisitorData() async throws {
         final class ResettingEndpoint: PlayerEndpoint, @unchecked Sendable {
             private let lock = NSLock()
-            private var visitor = "VD1"
+            private var visitor: String? = "VD1"
             private var resets = 0
             let handler: @Sendable (Int) -> JSON
             init(_ handler: @escaping @Sendable (Int) -> JSON) { self.handler = handler }
             func player(videoId: String, signatureTimestamp: Int?, poToken: String?, profile: PlayerClientProfile, useAccount: Bool) async throws -> JSON {
-                handler(lock.withLock { resets })
+                // Wie der echte Dienst: die Antwort bringt nach dem Zurücksetzen eine neue Kennung mit.
+                handler(lock.withLock { if visitor == nil { visitor = "VD2" }; return resets })
             }
             func hasAccount() async -> Bool { false }
             func currentVisitorData() async -> String? { lock.withLock { visitor } }
-            func resetVisitorData() async throws { lock.withLock { resets += 1; visitor = "VD2" } }
+            func resetVisitorData() async throws { lock.withLock { resets += 1; visitor = nil } }
         }
         struct VisitorBoundTokens: PoTokenProviding {
             func tokens(videoId: String, visitorData: String?, generate: Bool) async -> PoTokens? { nil }

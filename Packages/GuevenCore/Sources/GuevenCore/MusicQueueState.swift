@@ -101,6 +101,7 @@ public struct MusicQueueState: Equatable, Sendable {
         guard current != nil else { return play([song], index: 0, radio: false, using: &rng) }
         upcoming = [song] + upcoming.filter { $0.videoId != song.videoId }
         unshuffled = unshuffled.map { [song] + $0.filter { $0.videoId != song.videoId } }
+        addToList(song)
         return MusicQueueEffect()
     }
 
@@ -110,6 +111,7 @@ public struct MusicQueueState: Equatable, Sendable {
         guard current?.videoId != song.videoId else { return MusicQueueEffect() }
         upcoming = Array((upcoming.filter { $0.videoId != song.videoId } + [song]).prefix(Self.maxQueue))
         unshuffled = unshuffled.map { Array(($0.filter { $0.videoId != song.videoId } + [song]).prefix(Self.maxQueue)) }
+        addToList(song)
         return MusicQueueEffect()
     }
 
@@ -210,6 +212,7 @@ public struct MusicQueueState: Equatable, Sendable {
         guard upcoming.indices.contains(index) else { return }
         let removed = upcoming.remove(at: index)
         unshuffled = unshuffled.map { $0.filter { $0.videoId != removed.videoId } }
+        listOrder = listOrder.map { $0.filter { $0.videoId != removed.videoId } }
     }
 
     public mutating func move(from: Int, to: Int) {
@@ -253,15 +256,20 @@ public struct MusicQueueState: Equatable, Sendable {
         guard !played.isEmpty else { var e = MusicQueueEffect(); e.handled = false; return e }
         // Ursprüngliche (Album-)Reihenfolge, soweit bekannt; sonst die gespielte.
         let playedIds = Set(played.map(\.videoId))
-        var known = (listOrder ?? []).filter { playedIds.contains($0.videoId) }
+        // Ohne Radio zählt die ganze Liste: Der Verlauf ist auf `maxHistory` begrenzt und reicht dafür nicht.
+        var known = (listOrder ?? []).filter { radioSeed == nil || playedIds.contains($0.videoId) }
         if known.isEmpty { known = played }
         let knownIds = Set(known.map(\.videoId))
-        let all = known + played.filter { !knownIds.contains($0.videoId) }
+        let all = Array((known + played.filter { !knownIds.contains($0.videoId) }).prefix(Self.maxQueue + 1))
         history.removeAll()
         let order = shuffle ? all.shuffled(using: &rng) : all
         upcoming = Array(order.dropFirst())
         unshuffled = shuffle ? all.filter { $0.videoId != order[0].videoId } : nil
         return start(order[0], record: false)
+    }
+
+    private mutating func addToList(_ song: MusicSong) {
+        listOrder = listOrder.map { $0.filter { $0.videoId != song.videoId } + [song] }
     }
 
     private mutating func remember(_ song: MusicSong) {

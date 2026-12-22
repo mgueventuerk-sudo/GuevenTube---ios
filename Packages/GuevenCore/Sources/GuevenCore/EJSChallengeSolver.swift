@@ -46,6 +46,8 @@ public actor EJSChallengeSolver: ChallengeSolving {
     private var cache = SolutionCache(capacity: EJSChallengeSolver.cacheSize)
     private var cacheRestored = false
     private var running = false
+    /// Aufeinanderfolgende Fehler einzelner Herausforderungen (erst ab dem zweiten gilt die Platten-Analyse als verdächtig).
+    private var challengeFailures = 0
 
     /// - Parameters:
     ///   - directory: Ablage für Lösungen und die analysierte Player-Datei; `nil` = nur Speicher.
@@ -82,10 +84,12 @@ public actor EJSChallengeSolver: ChallengeSolving {
 
     /// Analysiert das Player-Skript vorab, damit der erste Abspielweg nicht wartet. Fehler werden verschluckt.
     public func warmUp(playerId: String) async {
-        _ = try? await exclusive { [self] in
-            restoreCache(playerId)
-            do { _ = try await ensurePlayerLoaded(playerId) } catch { resetEngine("Vorwärmen: \(error)") }
-        }
+        _ = try? await exclusive { [self] in await warmLocked(playerId) }
+    }
+
+    private func warmLocked(_ playerId: String) async {
+        restoreCache(playerId)
+        do { _ = try await ensurePlayerLoaded(playerId) } catch { resetEngine("Vorwärmen: \(error)") }
     }
 
     public func release() async { resetEngine(nil) }
@@ -95,8 +99,10 @@ public actor EJSChallengeSolver: ChallengeSolving {
     /// Eine Lösung zur Zeit (wie der Mutex in Android). Aufrufer reihen sich ein.
     private var waiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
 
-    /// Wartende lassen sich abbrechen (Zeitlimit eines Abspielwegs): sonst wartet die Auflösung trotz Abbruch auf den Solver.
-    private func exclusive<T>(_ body: () async throws -> T) async throws -> T {
+    /// Aufrufer lassen sich abbrechen (Zeitlimit eines Abspielwegs): sonst wartet die Auflösung trotz Abbruch auf den Solver.
+    /// Eine begonnene Arbeit läuft in einer eigenen Aufgabe zu Ende und hält so lange die Sperre: ein Abbruch würde die
+    /// Player-Analyse verwerfen (beim nächsten Mal wieder von vorn) oder eine noch rechnende Engine wiederverwenden.
+    private func exclusive<T: Sendable>(_ body: @escaping @Sendable () async throws -> T) async throws -> T {
         if running {
             let id = UUID()
             try await withTaskCancellationHandler {
@@ -108,11 +114,16 @@ public actor EJSChallengeSolver: ChallengeSolving {
             }
         }
         running = true
-        defer {
-            if waiters.isEmpty { running = false } else { waiters.removeFirst().continuation.resume() }
+        if Task.isCancelled { handOver(); throw CancellationError() }
+        let work = Task<T, Error> {
+            defer { self.handOver() }
+            return try await body()
         }
-        try Task.checkCancellation()
-        return try await body()
+        return try await valueUnlessCancelled(work)
+    }
+
+    private func handOver() {
+        if waiters.isEmpty { running = false } else { waiters.removeFirst().continuation.resume() }
     }
 
     private func cancelWaiter(_ id: UUID) {
@@ -143,6 +154,7 @@ public actor EJSChallengeSolver: ChallengeSolving {
             for (c, v) in parsed.sig { sigResult[c] = v; cache.set("\(playerId):s:\(c)", v) }
             persistCache()
             lastError = nil
+            challengeFailures = 0
             return SolvedChallenges(n: nResult, sig: sigResult)
         } catch is CancellationError {
             throw CancellationError()
@@ -151,7 +163,8 @@ public actor EJSChallengeSolver: ChallengeSolving {
             throw SolverError("Zeitlimit des Entschlüsslers überschritten")
         } catch let error as SolverError {
             lastError = error.message
-            discardDiskAnalysis(playerId)
+            if error.perChallenge { challengeFailures += 1 }
+            if !error.perChallenge || challengeFailures >= 2 { discardDiskAnalysis(playerId) }
             throw error
         } catch {
             discardDiskAnalysis(playerId)
@@ -201,6 +214,7 @@ public actor EJSChallengeSolver: ChallengeSolving {
         guard loadedFromDisk, loadedPlayerId == playerId, let file = preprocessedFile(playerId) else { return }
         try? FileManager.default.removeItem(at: file)
         loadedFromDisk = false
+        challengeFailures = 0
         resetEngine(nil)
     }
 
@@ -284,6 +298,44 @@ public actor EJSChallengeSolver: ChallengeSolving {
     }
 }
 
+/// Wartet auf [work]; ein Abbruch beendet nur das Warten, [work] läuft weiter.
+func valueUnlessCancelled<T: Sendable>(_ work: Task<T, Error>) async throws -> T {
+    let box = WaitBox<T>()
+    return try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<T, Error>) in
+            box.wait(c)
+            Task { box.finish(await work.result) }
+        }
+    } onCancel: {
+        box.finish(.failure(CancellationError()))
+    }
+}
+
+/// Setzt die Fortsetzung genau einmal fort: mit dem Ergebnis oder dem Abbruch, je nachdem, was zuerst kommt.
+private final class WaitBox<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Error>?
+    private var result: Result<T, Error>?
+
+    func wait(_ c: CheckedContinuation<T, Error>) {
+        lock.lock()
+        let done = result
+        if case .none = done { continuation = c }
+        lock.unlock()
+        if let done { c.resume(with: done) }
+    }
+
+    func finish(_ r: Result<T, Error>) {
+        lock.lock()
+        if case .some = result { lock.unlock(); return }
+        result = r
+        let c = continuation
+        continuation = nil
+        lock.unlock()
+        c?.resume(with: r)
+    }
+}
+
 // MARK: Anfrage und Antwort (identisch zu Android)
 
 enum SolverWire {
@@ -343,7 +395,9 @@ enum SolverWire {
 
     private static func collect(_ response: [String: Any], kind: String) throws -> [String: String] {
         guard response["type"] as? String == "result" else {
-            throw SolverError("Herausforderung (\(kind)) nicht lösbar: \(String((response["error"] as? String ?? "").prefix(120)))")
+            var error = SolverError("Herausforderung (\(kind)) nicht lösbar: \(String((response["error"] as? String ?? "").prefix(120)))")
+            error.perChallenge = true
+            throw error
         }
         var out: [String: String] = [:]
         for (challenge, value) in (response["data"] as? [String: Any]) ?? [:] {

@@ -27,6 +27,8 @@ public struct NewVideoTracker: Sendable {
         var seenIds = Set<String>()
         let videos = feed.filter { !$0.isShort && seenIds.insert($0.videoId).inserted }
         let stored = store.string(Self.keySeen)
+        // Ein leerer erster Feed (z. B. Ladefehler) ist noch kein Stand: sonst gälte beim nächsten Lauf alles als neu.
+        if stored == nil && videos.isEmpty { return [] }
         let previous = stored?.split(separator: Character(Self.separator), omittingEmptySubsequences: true).map(String.init)
         let known = previous.map(Set.init)
         let fresh = known.map { k in videos.filter { !k.contains($0.videoId) } } ?? []

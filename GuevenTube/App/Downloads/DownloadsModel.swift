@@ -102,7 +102,13 @@ final class DownloadsModel: ObservableObject {
         }
     }
     func retry(_ r: DownloadRecord) { Task { await repo.retry(r) } }
-    func delete(_ r: DownloadRecord) { Task { await repo.delete(r) } }
+    func delete(_ r: DownloadRecord) {
+        Task {
+            await repo.delete(r)
+            // Auch bei fehlgeschlagenen Aufträgen die Zwischendateien entfernen (`delete` bricht nur laufende ab).
+            await AppEnvironment.shared.downloadManager.cancel(downloadId: r.id)
+        }
+    }
 }
 
 extension View {

@@ -6,7 +6,7 @@ final class AppSettingsTests: XCTestCase {
         let s = await SettingsStore().current()
         XCTAssertTrue(s.sponsorBlockEnabled); XCTAssertFalse(s.deArrowEnabled); XCTAssertNil(s.maxResolution)
         XCTAssertEqual(s.frameRateMatching, .seamlessOnly); XCTAssertEqual(s.defaultPlaybackSpeed, 1.0)
-        XCTAssertTrue(s.autoplay); XCTAssertFalse(s.deviceLock); XCTAssertEqual(s.mobileTheme, "SYSTEM")
+        XCTAssertTrue(s.autoplay); XCTAssertFalse(s.deviceLock); XCTAssertFalse(s.newVideoNotifications); XCTAssertEqual(s.mobileTheme, "SYSTEM")
         XCTAssertEqual(s.skipMode(.sponsor), .autoSkip); XCTAssertEqual(s.skipMode(.filler), .disabled)
         XCTAssertEqual(SettingsStore.playbackSpeeds.count, 12); XCTAssertEqual(SettingsStore.playbackSpeeds.last, 3.0)
     }
@@ -36,6 +36,30 @@ final class AppSettingsTests: XCTestCase {
         try? FileManager.default.removeItem(at: dir)
         let again = await SettingsStore(file: f, defaultsKey: key).current()
         XCTAssertTrue(again.kidsMode); XCTAssertEqual(again.kidsDailyLimitMinutes, 60)
+    }
+
+    func testMigrationIsPersistedWithoutAnyChange() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("st\(UUID().uuidString)")
+        let f = dir.appendingPathComponent("s.json")
+        let key = "test.settings.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removeObject(forKey: key); try? FileManager.default.removeItem(at: dir) }
+        await SettingsStore(file: f).update { $0.kidsMode = true }
+        _ = SettingsStore(file: f, defaultsKey: key)
+        try FileManager.default.removeItem(at: dir)
+        let again = await SettingsStore(file: f, defaultsKey: key).current()
+        XCTAssertTrue(again.kidsMode)
+    }
+
+    func testCorruptFileIsKeptAside() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("st\(UUID().uuidString)")
+        let f = dir.appendingPathComponent("s.json")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("{kaputt".utf8).write(to: f)
+        await SettingsStore(file: f).update { $0.kidsMode = true }
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("s.json.corrupt")), Data("{kaputt".utf8))
+        let again = await SettingsStore(file: f).current()
+        XCTAssertTrue(again.kidsMode)
     }
 
     func testRoundTripPersistenceAndAndroidKeys() async throws {

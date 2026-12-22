@@ -16,7 +16,8 @@ public actor PlayerScriptRepository: PlayerScriptProviding {
     private let transport: HTTPTransport
     private let directory: URL
     private let clock: @Sendable () -> Int64
-    private let gate = AsyncLimiter(1)
+    private var busy = false
+    private var waiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
     private var cachedId: String?
     private var cachedIdAt: Int64 = 0
     private var cachedScript: (id: String, text: String)?
@@ -30,8 +31,33 @@ public actor PlayerScriptRepository: PlayerScriptProviding {
 
     /// ID des aktuellen Players, z. B. `c271e571`.
     public func currentPlayerId(forceRefresh: Bool) async throws -> String {
-        await gate.acquire()
-        do { let v = try await idLocked(forceRefresh); await gate.release(); return v } catch { await gate.release(); throw error }
+        try await lock()
+        defer { unlock() }
+        return try await idLocked(forceRefresh)
+    }
+
+    /// Eine Anfrage zur Zeit. Wartende lassen sich abbrechen (Zeitlimit eines Abspielwegs).
+    private func lock() async throws {
+        if busy {
+            let id = UUID()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                    if Task.isCancelled { c.resume(throwing: CancellationError()) } else { waiters.append((id, c)) }
+                }
+            } onCancel: {
+                Task { await self.cancelWaiter(id) }
+            }
+        }
+        busy = true
+    }
+
+    private func unlock() {
+        if waiters.isEmpty { busy = false } else { waiters.removeFirst().continuation.resume() }
+    }
+
+    private func cancelWaiter(_ id: UUID) {
+        guard let i = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: i).continuation.resume(throwing: CancellationError())
     }
 
     private func idLocked(_ force: Bool) async throws -> String {
@@ -47,8 +73,9 @@ public actor PlayerScriptRepository: PlayerScriptProviding {
 
     /// Das Skript selbst (für den Entschlüssler).
     public func script(_ playerId: String) async throws -> String {
-        await gate.acquire()
-        do { let v = try await scriptLocked(playerId); await gate.release(); return v } catch { await gate.release(); throw error }
+        try await lock()
+        defer { unlock() }
+        return try await scriptLocked(playerId)
     }
 
     private func scriptLocked(_ playerId: String) async throws -> String {

@@ -4,6 +4,8 @@ import GuevenCore
 struct TVHomeView: View {
     @EnvironmentObject var app: AppModel
     @Environment(\.tvSelectTab) private var selectTab
+    @Environment(\.tvAccountId) private var accountId
+    @State private var loadedFor: String?
     @State private var shelves: [Shelf] = []
     @State private var loading = false
     @State private var error: String?
@@ -41,10 +43,15 @@ struct TVHomeView: View {
                 }
             }
             .overlay { if loading && shelves.isEmpty { ProgressView() } }
-            .task {
+            .task(id: accountId) {
+                guard let accountId else { return }
                 signedIn = !(await app.env.accounts.allAccounts()).isEmpty
-                guard shelves.isEmpty else { return }
-                if let cached = await Task.detached(operation: { FeedDiskCache.load() }).value, shelves.isEmpty { shelves = cached }
+                if loadedFor == accountId, !shelves.isEmpty { return }
+                // Nach einem Kontowechsel gehört der Zwischenspeicher noch zum alten Konto.
+                let reload = loadedFor != nil
+                loadedFor = accountId
+                if reload { shelves = []; continuation = nil; error = nil }
+                else if let cached = await Task.detached(operation: { FeedDiskCache.load() }).value, shelves.isEmpty { shelves = cached }
                 await load()
             }
         }
@@ -56,6 +63,7 @@ struct TVHomeView: View {
         loadingMore = true; defer { loadingMore = false }
         do {
             let page = InnerTubeParser.parseFeed(try await app.env.innerTube.browse(browseId: nil, continuation: c), defaultShelfTitle: "Mehr")
+            guard c == continuation else { return } // inzwischen neu geladen (Kontowechsel, Aktualisieren)
             var seen = Set(shelves.flatMap { $0.items.map(\.videoId) })
             let fresh = page.shelves.compactMap { s -> Shelf? in
                 let items = s.items.filter { seen.insert($0.videoId).inserted }
@@ -72,10 +80,11 @@ struct TVHomeView: View {
         loading = true; defer { loading = false }
         do {
             let page = InnerTubeParser.parseFeed(try await app.env.innerTube.browse(browseId: "default"), defaultShelfTitle: "Empfohlen")
+            guard !Task.isCancelled else { return }
             shelves = page.shelves; continuation = page.continuation
             let toSave = page
             Task.detached { FeedDiskCache.save(toSave) }
             error = page.shelves.isEmpty ? "Keine Videos erhalten." : nil
-        } catch { self.error = GTError.text(error) }
+        } catch { if !Task.isCancelled { self.error = GTError.text(error) } }
     }
 }

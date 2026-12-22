@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import GuevenCore
 
 /// Kindermodus: zählt die Wiedergabezeit, sperrt bei Tageslimit/Schlafenszeit und verwaltet die Profil-PIN.
@@ -12,10 +13,28 @@ final class KidsModel: ObservableObject {
 
     private let env = AppEnvironment.shared
     private var loop: Task<Void, Never>?
+    private var settingsWatch: Task<Void, Never>?
+    private var stateWatch: AnyCancellable?
+    private weak var player: PlayerManager?
 
-    /// Startet den Takt (alle 15 s). Bei Sperre wird die Wiedergabe angehalten.
+    /// Startet den Takt (alle 15 s) und bewertet sofort neu, wenn sich Einstellungen ändern oder eine Wiedergabe beginnt.
+    /// Bei Sperre ist der Player gesperrt.
     func start(player: PlayerManager) {
         guard loop == nil else { return }
+        self.player = player
+        settingsWatch = Task { [weak self, weak player] in
+            guard let updates = await self?.env.settings.updates() else { return }
+            for await _ in updates {
+                guard let self, let player else { return }
+                await self.tick(player: player, count: false)
+            }
+        }
+        stateWatch = player.$state.removeDuplicates().filter { $0 == .loading || $0 == .playing }.sink { [weak self, weak player] _ in
+            Task { @MainActor in
+                guard let self, let player else { return }
+                await self.tick(player: player, count: false)
+            }
+        }
         loop = Task { [weak self, weak player] in
             while !Task.isCancelled {
                 guard let self, let player else { return }
@@ -25,15 +44,19 @@ final class KidsModel: ObservableObject {
         }
     }
 
-    func tick(player: PlayerManager) async {
+    /// [count]: nur der 15-s-Takt zählt Nutzungszeit, zusätzliche Bewertungen nicht.
+    func tick(player: PlayerManager, count: Bool = true) async {
         let s = await env.settings.current()
         if kidsModeActive != s.kidsMode { kidsModeActive = s.kidsMode }
+        #if os(iOS)
+        if KidsGate.shared.active != s.kidsMode { KidsGate.shared.active = s.kidsMode }
+        #endif
         let kids = KidsSettings(kidsMode: s.kidsMode, kidsBedtimeHour: s.kidsBedtimeHour, kidsDailyLimitMinutes: s.kidsDailyLimitMinutes)
-        let result = await env.kidsGuard.tick(settings: kids, playing: player.state == .playing)
+        let result = await env.kidsGuard.tick(settings: kids, playing: count && player.state == .playing)
         usedMinutes = await env.kidsGuard.usedMinutesToday()
         if result != nil, block == nil { NotificationCenter.default.post(name: Self.blockedNotification, object: nil) }
         block = result
-        if result != nil { player.pause() }
+        player.isBlocked = result != nil
     }
 
     /// Sperre beginnt: offene Blätter (z. B. „Läuft gerade“) schließen sich, damit nichts über dem Sperrbild liegt.
@@ -44,7 +67,7 @@ final class KidsModel: ObservableObject {
     /// Entsperrt für 30 Minuten; Rückgabe ist eine Fehlermeldung oder `nil`.
     func unlock(pin: String) async -> String? {
         let error = await env.kidsGuard.unlock(pin: pin)
-        if error == nil { block = nil }
+        if error == nil { block = nil; player?.isBlocked = false }
         return error
     }
 

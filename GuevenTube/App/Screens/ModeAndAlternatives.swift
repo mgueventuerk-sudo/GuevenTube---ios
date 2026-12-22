@@ -108,12 +108,15 @@ struct EmbeddedYouTubeView: UIViewRepresentable {
 /// „Anderer Weg“: Wiedergabeweg für dieses Video wählen. Der eingebettete Weg läuft im Player selbst weiter.
 struct AlternativePlaybackSheet: View {
     let video: VideoItem
-    @Binding var embedded: Bool
+    @Binding var embedded: Bool?
+    /// Was der Player gerade tatsächlich nutzt (für den Haken).
+    let isEmbedded: Bool
     let reresolve: () -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var kids: KidsModel
+    @AppStorage("playbackPath") private var playbackPath = "auto"
     @State private var choices: [(id: String, label: String)] = []
     @State private var pinned: String? = UserDefaults.standard.string(forKey: StreamResolver.preferredClientKey)
 
@@ -121,10 +124,10 @@ struct AlternativePlaybackSheet: View {
         NavigationStack {
             List {
                 Section("Wiedergabeweg") {
-                    Button { embedded = false; dismiss() } label: { check("Eigener Player (Warteschlange, Nur-Ton, Hintergrund, PiP)", !embedded) }
+                    Button { embedded = false; dismiss() } label: { check("Eigener Player (Warteschlange, Nur-Ton, Hintergrund, PiP)", !isEmbedded) }
                     // Im Kindermodus nicht: eingebettet läuft am Zeitzähler und an der Sperre vorbei.
                     if !kids.kidsModeActive {
-                        Button { embedded = true; dismiss() } label: { check("Eingebetteter YouTube-Player (ohne Hintergrund/Sperrbildschirm)", embedded) }
+                        Button { embedded = true; dismiss() } label: { check("Eingebetteter YouTube-Player (ohne Hintergrund/Sperrbildschirm)", isEmbedded) }
                     }
                 }
                 Section("Weg des eigenen Players (voller Funktionsumfang)") {
@@ -132,7 +135,7 @@ struct AlternativePlaybackSheet: View {
                     ForEach(choices, id: \.id) { c in Button { pin(c.id) } label: { check(c.label, pinned == c.id) } }
                 }
                 Section("Eigenen Player reparieren") {
-                    Button { embedded = false; dismiss(); reresolve() } label: { Label("Neu auflösen (Zwischenspeicher verwerfen)", systemImage: "arrow.clockwise") }
+                    Button { useOwnPlayer(); dismiss(); reresolve() } label: { Label("Neu auflösen (Zwischenspeicher verwerfen)", systemImage: "arrow.clockwise") }
                 }
                 if !kids.kidsModeActive { Section("Außerhalb der App") {
                     Button { open("https://www.youtube.com/watch?v=\(video.videoId)") } label: { Label("In YouTube / Safari öffnen", systemImage: "arrow.up.right.square") }
@@ -151,11 +154,15 @@ struct AlternativePlaybackSheet: View {
     private func pin(_ id: String?) {
         pinned = id
         if let id { UserDefaults.standard.set(id, forKey: StreamResolver.preferredClientKey) } else { UserDefaults.standard.removeObject(forKey: StreamResolver.preferredClientKey) }
-        embedded = false; dismiss(); reresolve()
+        useOwnPlayer(); dismiss(); reresolve()
     }
 
+    /// Nach dem Reparieren darf bei „Automatisch“ wieder der Ersatzweg greifen.
+    private func useOwnPlayer() { embedded = playbackPath == "embedded" ? false : nil }
+
     private func check(_ t: String, _ on: Bool) -> some View {
-        HStack { Text(t).foregroundStyle(.primary); Spacer(); if on { Image(systemName: "checkmark").foregroundStyle(GT.accent) } }
+        HStack { Text(t).foregroundStyle(.primary); Spacer(); if on { Image(systemName: "checkmark").foregroundStyle(GT.accent).accessibilityHidden(true) } }
+            .accessibilityElement(children: .combine).accessibilityAddTraits(on ? .isSelected : [])
     }
     private func open(_ s: String) { if let u = URL(string: s) { openURL(u) } }
 }

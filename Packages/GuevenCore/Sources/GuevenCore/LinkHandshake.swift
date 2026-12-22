@@ -144,7 +144,12 @@ public struct LinkClient: Sendable {
 
     private func readServerHello(_ transport: LinkFrameTransport, mode: String, clientPk: [UInt8], binding: [UInt8]) async throws -> ServerHello {
         let hello = try await readMessage(transport)
-        if hello.t == LinkMessage.rejected { throw LinkRejectedError(reason: hello.reason ?? "rejected") }
+        if hello.t == LinkMessage.rejected {
+            var reason = hello.reason ?? "rejected"
+            // Vor der Identitätsprüfung kann jedes Gerät im WLAN ablehnen: kein belastbares „unbekannt“ (sonst Kopplung weg).
+            if mode == LinkMessage.modeResume && reason == "unknown" { reason = LinkRejectedError.unverifiedUnknown }
+            throw LinkRejectedError(reason: reason)
+        }
         guard hello.t == LinkMessage.hello, hello.v == LinkMessage.protocolVersion else { throw LinkError("Unbekanntes Protokoll") }
         guard let pk = hello.pk.flatMap(LinkB64.decode) else { throw LinkError("Schlüssel fehlt") }
         guard let ident = hello.identity.flatMap(LinkB64.decode) else { throw LinkError("Identität fehlt") }
@@ -162,4 +167,9 @@ public struct LinkClient: Sendable {
                     receiveCipher: LinkFrameCipher(key: Data(keys.serverToClient), direction: LinkFrameCipher.serverToClient, crypto: crypto),
                     peerId: s.tvId, peerName: s.tvName)
     }
+}
+
+public extension LinkRejectedError {
+    /// Der Fernseher (oder wer sich dafür ausgibt) meldet vor der Identitätsprüfung, er kenne das Gerät nicht.
+    static let unverifiedUnknown = "unknown-unverified"
 }

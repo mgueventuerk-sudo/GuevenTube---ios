@@ -134,6 +134,34 @@ final class EJSChallengeSolverTests: XCTestCase {
         _ = await busy.value
     }
 
+    func testCancelledCallerDoesNotAbortPlayerAnalysis() async throws {
+        let engine = FakeEngine(solveResponse: okResponse)
+        let counter = Counter()
+        let s = solver({ engine }, player: { _ in await counter.bump(); try await Task.sleep(nanoseconds: 200_000_000); return "SRC" })
+        let first = Task { try await s.solve(playerId: "p1", nChallenges: ["aaa"], sigChallenges: []) }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        first.cancel()
+        do { _ = try await first.value; XCTFail() } catch is CancellationError {}
+        let r = try await s.solve(playerId: "p1", nChallenges: ["aaa"], sigChallenges: [])
+        XCTAssertEqual(r.n["aaa"], "AAA")
+        let loads = await counter.value
+        XCTAssertEqual(loads, 1)
+        XCTAssertFalse(engine.closed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("preprocessed-p1-ejs\(EJSChallengeSolver.ejsVersion).js").path))
+    }
+
+    func testSingleChallengeErrorKeepsStoredAnalysisSecondDiscardsIt() async throws {
+        let file = dir.appendingPathComponent("preprocessed-p1-ejs\(EJSChallengeSolver.ejsVersion).js")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "ALT".write(to: file, atomically: true, encoding: .utf8)
+        let engine = FakeEngine(solveResponse: #"{"type":"result","responses":[{"type":"error","error":"nope"}]}"#)
+        let s = solver { engine }
+        do { _ = try await s.solve(playerId: "p1", nChallenges: ["a"], sigChallenges: []); XCTFail() } catch is SolverError {}
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        do { _ = try await s.solve(playerId: "p1", nChallenges: ["a"], sigChallenges: []); XCTFail() } catch is SolverError {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
     func testOnlyNewestPreprocessedFilesKept() async throws {
         for id in ["p1", "p2", "p3", "p4"] {
             let e = FakeEngine(solveResponse: #"{"type":"result","responses":[{"type":"result","data":{"x":"y"}}]}"#)

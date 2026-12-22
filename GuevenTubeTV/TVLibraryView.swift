@@ -4,6 +4,8 @@ import GuevenCore
 struct TVLibraryView: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var music: MusicModel
+    @Environment(\.tvAccountId) private var accountId
+    @State private var loadedFor: String?
     @State private var continueWatching: [VideoItem] = []
     @State private var watchLater: [VideoItem] = []
     @State private var subs: [LocalSubscription] = []
@@ -52,7 +54,7 @@ struct TVLibraryView: View {
                                 Text("\(p.name) · \(p.itemCount)").font(.callout).frame(maxWidth: .infinity, alignment: .leading).padding(14)
                             }.buttonStyle(TVRowStyle())
                         }
-                        Button { Task { let n = "Playlist \(music.playlists.count + 1)"; _ = await library.musicPlaylistId(named: n); await music.reloadPlaylists() } } label: {
+                        Button { Task { let n = tvNewPlaylistName(music.playlists.map(\.name)); _ = await library.musicPlaylistId(named: n); await music.reloadPlaylists() } } label: {
                             Label("Neue Playlist", systemImage: "plus").padding(10)
                         }
                     }.padding(.horizontal, 80)
@@ -66,10 +68,13 @@ struct TVLibraryView: View {
                 .padding(.vertical, 30)
             }
             .navigationDestination(for: Int64.self) { id in TVLocalPlaylistView(playlistId: id).environmentObject(music) }
-            .task {
+            .task(id: accountId) {
+                guard let accountId else { return }
+                if let loadedFor, loadedFor != accountId { accountSubs = []; subsNote = nil; history = [] }
+                loadedFor = accountId
                 await reload()
                 await loadAccountSubs()
-                if let json = try? await app.env.innerTube.browse(browseId: InnerTubeService.browseHistory) {
+                if let json = try? await app.env.innerTube.browse(browseId: InnerTubeService.browseHistory), !Task.isCancelled {
                     history = Array(InnerTubeParser.parseFeed(json, defaultShelfTitle: "Verlauf").shelves.flatMap(\.items).prefix(30))
                 }
                 await music.reloadFavorites(); await music.reloadPlaylists()
@@ -91,9 +96,11 @@ struct TVLibraryView: View {
     private func loadAccountSubs() async {
         guard await app.env.innerTube.hasAccount() else { subsNote = "Nicht angemeldet. Unter Konto anmelden, um deine Abos zu sehen."; return }
         do {
-            accountSubs = InnerTubeParser.parseSubscriptionChannels(try await app.env.innerTube.browse(browseId: InnerTubeService.browseSubscriptions))
+            let json = try await app.env.innerTube.browse(browseId: InnerTubeService.browseSubscriptions)
+            guard !Task.isCancelled else { return }
+            accountSubs = InnerTubeParser.parseSubscriptionChannels(json)
             subsNote = accountSubs.isEmpty ? "Keine Abos im Konto gefunden." : nil
-        } catch { subsNote = GTError.text(error) }
+        } catch { if !Task.isCancelled { subsNote = GTError.text(error) } }
     }
 
     private func reload() async {

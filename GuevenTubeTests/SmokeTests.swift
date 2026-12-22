@@ -2,5 +2,5 @@ import XCTest
 @testable import GuevenTube
 
 final class SmokeTests: XCTestCase {
-    func testAppModuleLoads() { XCTAssertTrue(Bundle.main.bundlePath.hasSuffix(".app"), "Tests laufen nicht in der App") }
+    func testAppModuleLoads() { XCTAssertEqual(Bundle.main.bundleIdentifier, "de.gueventube.app", "Tests laufen nicht in der App") }
 }

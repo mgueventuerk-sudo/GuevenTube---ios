@@ -65,6 +65,8 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
 
     func schedule(downloadId: Int64) async {
         guard let record = await store.get(downloadId) else { return }
+        // Wird gerade zusammengefügt: nicht neu starten (das löschte die Teile unter dem laufenden Export weg).
+        if isFinalizing(downloadId) { return }
         // Nach App-Neustart laufen Hintergrund-Übertragungen weiter: nicht doppelt starten (`resumePending`).
         // Gerade abgebrochene Übertragungen (`.canceling`) zählen nicht, sonst startet „Wiederholen“ nichts.
         if await session.allTasks.contains(where: { info($0)?.id == downloadId && $0.state != .canceling }) { return }
@@ -72,6 +74,7 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
         if record.status != .done {
             if record.status != .running { await store.setStatus(downloadId, .running, now: Self.now()) }
             if await finalizeIfComplete(downloadId) { return }
+            if isFinalizing(downloadId) { return }
         }
         let now = Self.now()
         await store.setStatus(downloadId, .running, now: now)
@@ -81,6 +84,8 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
             guard let formats = DownloadPlanner.resolveFormats(playback, record) else {
                 await store.setFailed(downloadId, message: "Kein passendes Format gefunden", now: Self.now()); return
             }
+            // Während Pause und Auflösung gelöscht oder von anderer Stelle abgeschlossen: nichts mehr laden.
+            guard await store.get(downloadId)?.status == .running, !isFinalizing(downloadId) else { return }
             lock.withLock {
                 written[downloadId] = [:]; roleTotals[downloadId] = [:]; lastTick[downloadId] = nil
                 fullResponses = fullResponses.filter { !$0.hasPrefix("\(downloadId)|") }
@@ -94,6 +99,8 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
             await fail(downloadId, (error as? PlaybackUnavailableError)?.message ?? error.localizedDescription)
         }
     }
+
+    private func isFinalizing(_ id: Int64) -> Bool { lock.withLock { finalizing.contains(id) } }
 
     /// Auftrag wurde gelöscht: Übertragungen stoppen, Zwischendateien und Zähler entfernen (sonst lädt iOS im Hintergrund weiter).
     func cancel(downloadId id: Int64) async {
@@ -261,6 +268,9 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
         let dir = staging(id)
         let needsVideo = record.kind == .video
         let video = dir.appendingPathComponent("video.mp4"), audio = dir.appendingPathComponent("audio.m4a")
+        // Zusammensetzen und Zusammenfügen brauchen Zeit: ohne Hintergrund-Auftrag friert iOS die App mittendrin ein.
+        let background = await Self.beginBackgroundTask()
+        defer { Task { @MainActor in Self.endBackgroundTask(background) } }
         // Stücke prüfen und zusammensetzen; fehlt eins, läuft der Rest noch.
         guard assemble(role: "audio", ext: "m4a", in: dir) else { return false }
         if needsVideo, !assemble(role: "video", ext: "mp4", in: dir) { return false }
@@ -270,9 +280,6 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
         let ext = needsVideo ? "mp4" : "m4a"
         let name = DownloadPlanner.fileName(record.fileName ?? record.title, extension: ext)
         let out = uniqueURL(Self.downloadsDirectory.appendingPathComponent(name))
-        // Zusammenfügen braucht Zeit: ohne Hintergrund-Auftrag friert iOS die App mitten im Export ein.
-        let background = await Self.beginBackgroundTask()
-        defer { Task { @MainActor in Self.endBackgroundTask(background) } }
         do {
             if needsVideo {
                 // Erst im Zwischenordner fertigstellen, dann verschieben: keine halbe Datei in „Dateien“, wenn die App beendet wird.
@@ -281,6 +288,8 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
                 try await merge(video: video, audio: audio, to: merged)
                 try fm.moveItem(at: merged, to: out)
             } else { try fm.moveItem(at: audio, to: out) }
+            // Inzwischen gelöscht: keine verwaiste Datei zurücklassen.
+            guard await store.get(id) != nil else { try? fm.removeItem(at: out); try? fm.removeItem(at: dir); return true }
             let size = (try? fm.attributesOfItem(atPath: out.path)[.size] as? Int64) ?? 0
             await store.setDone(id, location: out.lastPathComponent, bytes: size, now: Self.now())
             try? fm.removeItem(at: dir)
@@ -289,7 +298,8 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
         } catch {
             try? fm.removeItem(at: out) // halb geschriebene Ausgabedatei nicht liegen lassen
             // Im Hintergrund abgebrochen: Teile behalten, „Wiederholen“ fügt nur neu zusammen statt alles neu zu laden.
-            let interrupted = await MainActor.run { UIApplication.shared.applicationState == .background }
+            let inBackground = await MainActor.run { UIApplication.shared.applicationState == .background }
+            let interrupted = inBackground || (error as? AVError)?.code == .operationInterrupted
             if !interrupted { try? fm.removeItem(at: dir) }
             await store.setFailed(id, message: "Zusammenfügen fehlgeschlagen: \(error.localizedDescription)", now: Self.now())
             return true

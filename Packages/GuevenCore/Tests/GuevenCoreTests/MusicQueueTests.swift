@@ -91,6 +91,27 @@ final class MusicQueueTests: XCTestCase {
         XCTAssertTrue(q.history.isEmpty)
     }
 
+    func testRepeatAllKeepsListsLongerThanHistory() {
+        var q = MusicQueueState()
+        let ids = (0..<80).map { "s\($0)" }
+        _ = q.play(ids.map(song), radio: false, using: &rng)
+        q.setRepeat(.all)
+        for _ in 1..<ids.count { _ = q.next(using: &rng) }
+        XCTAssertEqual(q.next(using: &rng).play?.videoId, "s0")
+        XCTAssertEqual(q.upcoming.map(\.videoId), Array(ids.dropFirst()))
+    }
+
+    func testRepeatAllHonoursQueueEdits() {
+        var q = MusicQueueState()
+        _ = q.play(songs("a", "b", "c"), radio: false, using: &rng)
+        q.setRepeat(.all)
+        q.remove(at: 0)
+        _ = q.enqueue(song("d"), using: &rng)
+        _ = q.next(using: &rng); _ = q.next(using: &rng)
+        XCTAssertEqual(q.next(using: &rng).play?.videoId, "a")
+        XCTAssertEqual(q.upcoming.map(\.videoId), ["c", "d"])
+    }
+
     func testRepeatOneRestartsCurrentOnEnd() {
         var q = MusicQueueState()
         _ = q.play(songs("a", "b"), radio: false, using: &rng)

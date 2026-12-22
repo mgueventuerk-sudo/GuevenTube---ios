@@ -58,7 +58,7 @@ final class GuevenTubeTVUITests: XCTestCase {
     func testSearchShowsResults() {
         let app = launch(["-tab", "1", "-appMode", "video", "-screenshotQuery", "Daft Punk"])
         // Die Abschnittstitel erscheinen nur, wenn es Ergebnisse gibt.
-        let any = app.staticTexts["Videos"].waitForExistence(timeout: 60) || app.staticTexts["Musik"].exists
+        let any = app.staticTexts["suche.videos"].waitForExistence(timeout: 60) || app.staticTexts["suche.musik"].exists
         snap("tv-suche")
         XCTAssertTrue(any, "Suche zeigt keine Ergebnisse")
     }
@@ -94,13 +94,15 @@ final class GuevenTubeTVUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Musik"].firstMatch.waitForExistence(timeout: 30))
         Thread.sleep(forTimeInterval: 25)
         snap("tv-musik-start")
+        XCTAssertTrue(app.buttons["Aktualisieren"].waitForExistence(timeout: 10), "Musik-Startseite wird nicht angezeigt")
         XCTAssertEqual(app.state, .runningForeground)
     }
 
     func testIdleMemoryAndCPU() {
         let app = launch(["-tab", "0"])
-        _ = app.buttons["Start"].waitForExistence(timeout: 30)
+        XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 30), "App startet nicht bis zur Leiste")
         let o = XCTMeasureOptions(); o.iterationCount = 3
         measure(metrics: [XCTMemoryMetric(application: app), XCTCPUMetric(application: app)], options: o) { Thread.sleep(forTimeInterval: 8) }
+        XCTAssertEqual(app.state, .runningForeground)
     }
 }

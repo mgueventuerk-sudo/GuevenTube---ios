@@ -104,7 +104,7 @@ struct TVSongRow: View {
                 ForEach(music.playlists, id: \.id) { p in Button(p.name) { music.add(song, toPlaylist: p.id) } }
                 Button("Neue Playlist", systemImage: "plus") {
                     Task {
-                        let name = "Playlist \(music.playlists.count + 1)"
+                        let name = tvNewPlaylistName(music.playlists.map(\.name))
                         if let id = await AppEnvironment.shared.library.musicPlaylistId(named: name) { music.add(song, toPlaylist: id) }
                     }
                 }
@@ -116,6 +116,14 @@ struct TVSongRow: View {
             if let removeFromPlaylist { Button("Aus Playlist entfernen", systemImage: "trash", role: .destructive, action: removeFromPlaylist) }
         }
     }
+}
+
+/// Erster freier Name „Playlist n“: „Anzahl + 1“ traf nach dem Löschen einen vorhandenen Namen.
+func tvNewPlaylistName(_ existing: [String]) -> String {
+    let taken = Set(existing)
+    var n = 1
+    while taken.contains("Playlist \(n)") { n += 1 }
+    return "Playlist \(n)"
 }
 
 /// Abschnitte der Musikseiten (Startseite, Suche, Interpret): Kacheln für Alben/Playlists/Interpreten, Zeilen für Songs.

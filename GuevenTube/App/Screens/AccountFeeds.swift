@@ -51,7 +51,7 @@ struct HistoryView: View {
                 let page = InnerTubeParser.parseFeed(try await app.env.innerTube.browse(browseId: nil, continuation: c), defaultShelfTitle: "Verlauf")
                 guard gen == generation else { return }
                 let before = videos.count
-                videos = dedupe(videos + page.shelves.flatMap(\.items)); continuation = page.continuation
+                videos = dedupe(videos + page.shelves.flatMap(\.items)); continuation = page.continuation == c ? nil : page.continuation
                 if videos.count > before { return }
             } catch { if gen == generation { continuation = nil }; return }   // Weiterladen scheitert still: bisherige Liste bleibt.
         }
@@ -88,7 +88,7 @@ struct SubscriptionsView: View {
                         .frame(width: 40, height: 40).clipShape(Circle())
                     Text(c.name)
                     Spacer()
-                    if c.hasNewContent { Circle().fill(.blue).frame(width: 8, height: 8) }
+                    if c.hasNewContent { Circle().fill(.blue).frame(width: 8, height: 8).accessibilityLabel("Neue Inhalte") }
                 } }.buttonStyle(.plain)
             }
         }

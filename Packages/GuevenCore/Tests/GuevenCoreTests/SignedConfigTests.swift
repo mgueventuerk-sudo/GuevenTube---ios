@@ -120,6 +120,30 @@ final class SignedConfigTests: XCTestCase {
         let big = await r.refresh(force: true); XCTAssertEqual(big.error, "Nicht erreichbar"); XCTAssertEqual(big.config?.version, 3)
     }
 
+    func testLateFailureOfOlderRefreshKeepsNewerConfig() async throws {
+        final class Gate: HTTPTransport, @unchecked Sendable {
+            private let lock = NSLock()
+            private var calls = 0
+            let bytes: Data, signature: String
+            init(_ bytes: Data, _ signature: String) { self.bytes = bytes; self.signature = signature }
+            func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+                let n: Int = lock.withLock { calls += 1; return calls }
+                if n == 1 { try await Task.sleep(nanoseconds: 300_000_000); return HTTPResponse(code: 503) }
+                return HTTPResponse(code: 200, body: request.url.path.hasSuffix(".sig") ? Data(signature.utf8) : bytes)
+            }
+        }
+        let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
+        let (d, s) = signed(cfg(version: 3))
+        let r = SignedConfigRepository(directory: dir, transport: Gate(d, s), verifier: verifier, sourceUrl: { "https://x/config.json" }, nowMs: { 1_000 })
+        let older = Task { await r.refresh(force: true) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        await r.refresh(force: true)
+        let late = await older.value
+        XCTAssertEqual(late.config?.version, 3)
+        let current = await r.current()
+        XCTAssertEqual(current?.version, 3)
+    }
+
     func testSourceValidation() async {
         let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
         let none = await repo(dir, FakeTransport([]), url: nil).refresh(force: true); XCTAssertEqual(none.error, "Keine Paket-Quelle eingestellt")

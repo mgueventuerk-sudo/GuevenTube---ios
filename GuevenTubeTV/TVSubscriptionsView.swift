@@ -7,6 +7,8 @@ import GuevenCore
 struct TVSubscriptionsView: View {
     @EnvironmentObject var app: AppModel
     @Environment(\.tvSelectTab) private var selectTab
+    @Environment(\.tvAccountId) private var accountId
+    @State private var loadedFor: String?
     @State private var channels: [Row] = []
     @State private var feed: [VideoItem] = []
     @State private var channelVideos: [String: [VideoItem]] = [:]
@@ -32,7 +34,12 @@ struct TVSubscriptionsView: View {
                 content.frame(maxWidth: .infinity, alignment: .topLeading).focusSection()
             }
             .overlay { if loading && channels.isEmpty && feed.isEmpty { ProgressView() } }
-            .task { await load() }
+            .task(id: accountId) {
+                guard let accountId else { return }
+                if let loadedFor, loadedFor != accountId { channels = []; feed = []; channelVideos = [:]; selected = nil; note = nil; channelNote = nil }
+                loadedFor = accountId
+                await load()
+            }
             // Wie bei YouTube folgt die Videoliste dem Fokus; die kurze Pause verhindert Anfragen beim Durchblättern.
             .task(id: focused) {
                 guard let id = focused else { return }
@@ -120,6 +127,7 @@ struct TVSubscriptionsView: View {
         }
         do {
             let json = try await app.env.innerTube.browse(browseId: InnerTubeService.browseSubscriptions)
+            guard !Task.isCancelled else { return }
             let account = InnerTubeParser.parseSubscriptionChannels(json).map { Row(channelId: $0.channelId, name: $0.name, avatarUrl: $0.avatarUrl, isNew: $0.hasNewContent) }
             var seen = Set<String>()
             channels = (account + local).filter { seen.insert($0.channelId).inserted }
@@ -127,6 +135,6 @@ struct TVSubscriptionsView: View {
             if channels.isEmpty { note = "Keine Abos im Konto gefunden." }
             else if feed.isEmpty { note = "Neue Videos konnten nicht geladen werden (Kanäle links sind abrufbar)." }
             else { note = nil }
-        } catch { note = GTError.text(error) }
+        } catch { if !Task.isCancelled { note = GTError.text(error) } }
     }
 }

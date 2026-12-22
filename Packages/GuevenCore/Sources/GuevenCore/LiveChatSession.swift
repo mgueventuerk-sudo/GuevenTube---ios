@@ -42,7 +42,7 @@ public struct LiveChatSession: Sendable {
                 buffer.append(m)
                 if buffer.count > Self.maxMessages { buffer.removeFirst() }
             }
-            if seen.count > Self.maxSeenIds { seen.removeAll() }
+            if seen.count > Self.maxSeenIds { seen = Set(buffer.map(\.id)) }
             await onUpdate(buffer)
             guard let next = batch.continuation else { return }
             token = next

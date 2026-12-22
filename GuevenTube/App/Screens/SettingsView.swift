@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 import GuevenCore
 
 struct SettingsView: View {
@@ -11,6 +12,11 @@ struct SettingsView: View {
     @State private var newPin = ""
     @State private var kidsMessage: String?
     @State private var notificationsDenied = false
+    /// iOS-Erlaubnis für Mitteilungen; der Schalter zeigt nur dann „an“.
+    @State private var notificationsAllowed = false
+    /// Vor dem Laden ist unbekannt, ob der Kindermodus an ist: Abschnitt so lange nicht bedienbar.
+    @State private var loaded = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Form {
@@ -40,13 +46,15 @@ struct SettingsView: View {
             }
             Section("Benachrichtigungen") {
                 Toggle("Neue Videos meiner Abos", isOn: Binding(
-                    get: { model.settings.newVideoNotifications },
+                    get: { model.settings.newVideoNotifications && notificationsAllowed },
                     set: { on in
-                        model.change { $0.newVideoNotifications = on }
                         Task {
-                            guard on else { NewVideosService.cancel(); return }
-                            if await NewVideosService.requestPermission() { NewVideosService.schedule(); notificationsDenied = false }
-                            else { model.change { $0.newVideoNotifications = false }; notificationsDenied = true }
+                            guard on else { model.change { $0.newVideoNotifications = false }; NewVideosService.cancel(); return }
+                            notificationsAllowed = await NewVideosService.requestPermission()
+                            notificationsDenied = !notificationsAllowed
+                            let allowed = notificationsAllowed
+                            model.change { $0.newVideoNotifications = allowed }
+                            if allowed { NewVideosService.schedule() }
                         }
                     }))
                 if notificationsDenied {
@@ -70,7 +78,23 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Einstellungen")
-        .task { await model.load() }
+        .task {
+            await checkNotifications()
+            await model.load()
+            KidsGate.shared.active = model.settings.kidsMode
+            loaded = true
+        }
+        .onChange(of: model.settings.kidsMode) { _, on in KidsGate.shared.active = on }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { kidsUnlocked = false; pinInput = "" }
+            else if phase == .active { Task { await checkNotifications() } }
+        }
+    }
+
+    private func checkNotifications() async {
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        notificationsAllowed = status == .authorized || status == .provisional
+        if notificationsAllowed { notificationsDenied = false }
     }
 
     /// Änderungen am Kindermodus sind PIN-geschützt, sobald der Modus an ist und eine PIN existiert.
@@ -78,7 +102,9 @@ struct SettingsView: View {
 
     @ViewBuilder private var kidsSection: some View {
         Section {
-            if kidsLocked {
+            if !loaded {
+                ProgressView()
+            } else if kidsLocked {
                 SecureField("PIN zum Ändern", text: $pinInput).keyboardType(.numberPad)
                 Button("Entsperren") {
                     Task {

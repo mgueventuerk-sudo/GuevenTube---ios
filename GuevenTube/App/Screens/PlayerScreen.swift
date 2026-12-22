@@ -70,6 +70,7 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
     let surface: Surface
     let playlistMenu: Playlist
     let downloadMenu: Download
+    @ObservedObject private var gate = KidsGate.shared
 
     init(isLandscape: Bool, safeInsets: EdgeInsets = EdgeInsets(), video: VideoItem, hasCaptions: Bool, qualityText: String?, errorText: String?, isLoading: Bool,
          skipLabel: String?, actions: PlayerActions, related: [VideoItem] = [], audioOnly: Bool = false, diagnostics: String? = nil, pathLabel: String? = nil,
@@ -189,11 +190,11 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
                 }
                 ChipButton(title: "Anderer Weg", systemImage: "arrow.triangle.branch", action: actions.showAlternatives)
                 ChipButton(title: "Später ansehen", systemImage: "clock", action: actions.watchLater)
-                if let url = ShareURL.video(video.videoId) {
+                if !gate.active, let url = ShareURL.video(video.videoId) {
                     ShareLink(item: url) { ChipLabel(title: "Teilen", systemImage: "square.and.arrow.up") }.frame(minHeight: GT.Metric.touch)
                 }
                 playlistMenu
-                downloadMenu
+                if !gate.active { downloadMenu }
                 if hasCaptions { ChipButton(title: "Transkript", systemImage: "text.alignleft", action: actions.showTranscript) }
                 if video.isLive { ChipButton(title: "Live-Chat", systemImage: "bubble.left.and.bubble.right", action: actions.showChat) }
                 else { ChipButton(title: "Kommentare", systemImage: "text.bubble", action: actions.showComments) }
@@ -239,9 +240,10 @@ struct PlayerScreen: View {
     @State private var showAlternatives = false
     /// "auto": eigener Player, bei Ausfall eingebettet; "embedded": immer eingebettet.
     @AppStorage("playbackPath") private var playbackPath = "auto"
-    @State private var manualEmbedded = false
+    /// Wahl unter „Anderer Weg“: `nil` = nach Einstellung/Fehler, `true` = eingebettet, `false` = eigener Player.
+    @State private var manualEmbedded: Bool?
     /// Im Kindermodus nie eingebettet: Der eingebettete Player läuft am Zeitzähler und an der Sperre vorbei.
-    private var useEmbedded: Bool { !kids.kidsModeActive && (manualEmbedded || playbackPath == "embedded" || errorText != nil) }
+    private var useEmbedded: Bool { !kids.kidsModeActive && (manualEmbedded ?? (playbackPath == "embedded" || errorText != nil)) }
 
     var body: some View {
         GeometryReader { geo in
@@ -250,7 +252,7 @@ struct PlayerScreen: View {
                 if let v = app.current {
                     PlayerContent(
                         isLandscape: landscape, safeInsets: geo.safeAreaInsets, video: v, hasCaptions: !app.captions.isEmpty,
-                        qualityText: errorText != nil ? (useEmbedded ? Self.friendlyError : Self.kidsError) : useEmbedded ? "Eingebetteter YouTube-Player: Warteschlange, Hintergrund und Nur-Ton sind hier nicht verfügbar." : player.plan.map { $0.qualityLabel + ($0.throttled ? " · gedrosselt" : "") + (player.startTiming.map { " · " + $0 } ?? "") },
+                        qualityText: errorText != nil ? (useEmbedded ? Self.friendlyError : kids.kidsModeActive ? Self.kidsError : Self.ownPlayerError) : useEmbedded ? "Eingebetteter YouTube-Player: Warteschlange, Hintergrund und Nur-Ton sind hier nicht verfügbar." : player.plan.map { $0.qualityLabel + ($0.throttled ? " · gedrosselt" : "") + (player.startTiming.map { " · " + $0 } ?? "") },
                         errorText: nil, isLoading: { if case .loading = player.state { return true } else { return false } }(),
                         skipLabel: app.skipPrompt.map { "\($0.category.displayName) überspringen" },
                         actions: PlayerActions(
@@ -287,12 +289,17 @@ struct PlayerScreen: View {
             .statusBarHidden(landscape)
             .persistentSystemOverlays(landscape ? .hidden : .automatic)
         }
+        .noticeBanner()
         .sheet(isPresented: $showAlternatives) {
-            if let v = app.current { AlternativePlaybackSheet(video: v, embedded: $manualEmbedded) { app.reresolve() }.environmentObject(app).environmentObject(kids).sheetCrossFade() }
+            if let v = app.current { AlternativePlaybackSheet(video: v, embedded: $manualEmbedded, isEmbedded: useEmbedded) { app.reresolve() }.environmentObject(app).environmentObject(kids).sheetCrossFade() }
         }
         // Eingebettet spielt die WebView: den eigenen Player anhalten – auch beim Öffnen und bei jedem neuen Video (sonst doppelter Ton).
         .onChange(of: useEmbedded, initial: true) { _, on in if on { player.pause() } }
-        .onChange(of: app.current?.videoId) { _, _ in if useEmbedded { player.pause() } }
+        .onChange(of: app.current?.videoId) { _, _ in
+            // „Eigener Player“ gilt je Video: beim nächsten greift der automatische Ersatzweg wieder.
+            if manualEmbedded == false, playbackPath != "embedded" { manualEmbedded = nil }
+            if useEmbedded { player.pause() }
+        }
         .onChange(of: player.state) { _, s in if useEmbedded, s == .playing { player.pause() } }
         // Sperre (Tageslimit/Schlafenszeit): offene Blätter schließen, sie lägen sonst über dem Sperrbild.
         .onChange(of: kids.block != nil) { _, blocked in
@@ -308,6 +315,7 @@ struct PlayerScreen: View {
     }
 
     static let kidsError = "Dieses Video lässt sich gerade nicht laden. Im Kindermodus gibt es keinen eingebetteten Ersatzweg."
+    static let ownPlayerError = "Dieses Video lässt sich über den eigenen Player gerade nicht laden. Über „Anderer Weg“ kannst du einen anderen Weg wählen."
     static let friendlyError = "Dieses Video lässt sich über den eigenen Player gerade nicht laden. Ich habe es eingebettet geöffnet; über „Anderer Weg“ kannst du einen anderen Weg wählen."
 
     private var errorText: String? {

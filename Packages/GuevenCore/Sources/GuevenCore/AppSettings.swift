@@ -66,7 +66,7 @@ public struct AppSettings: Equatable, Sendable {
     public var dataSaver = true
     public var autoplay = true
     public var deviceLock = false
-    public var newVideoNotifications = true
+    public var newVideoNotifications = false
     public var kidsMode = false
     public var kidsDailyLimitMinutes = 0
     public var kidsBedtimeHour = 0
@@ -95,7 +95,7 @@ enum SettingsKey {
 }
 
 /// Einstellungen in einer kleinen JSON-Datei (Schlüssel → Text). Unbekannte oder kaputte Werte fallen auf den Standard zurück,
-/// eine beschädigte Datei beginnt leer.
+/// eine beschädigte Datei beginnt leer (das Original bleibt als `.corrupt` erhalten).
 public actor SettingsStore {
     public static let minSpeed: Float = 0.25
     public static let maxSpeed: Float = 3.0
@@ -105,6 +105,8 @@ public actor SettingsStore {
     private let file: URL?
     private let defaultsKey: String?
     private var raw: [String: String]
+    /// Datei vorhanden, aber gerade nicht lesbar: dann wird nichts gespeichert, damit ihr Inhalt erhalten bleibt.
+    private var readOnly = false
     private var listeners: [UUID: AsyncStream<AppSettings>.Continuation] = [:]
 
     /// [defaultsKey]: Ablage in `UserDefaults.standard` statt in [file] (tvOS: Caches darf das System leeren, dann wäre z. B.
@@ -112,9 +114,19 @@ public actor SettingsStore {
     public init(file: URL? = nil, defaultsKey: String? = nil) {
         self.file = file; self.defaultsKey = defaultsKey
         func decode(_ data: Data?) -> [String: String]? { data.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } }
-        if let defaultsKey, let d = decode(UserDefaults.standard.data(forKey: defaultsKey)) { raw = d }
-        else if let file, let d = decode(try? Data(contentsOf: file)) { raw = d }
-        else { raw = [:] }
+        raw = [:]
+        if let defaultsKey, let d = decode(UserDefaults.standard.data(forKey: defaultsKey)) { raw = d; return }
+        guard let file else { return }
+        do {
+            guard let data = try LocalLibrary.readIfPresent(file) else { return }
+            if let d = decode(data) {
+                raw = d
+                // Übernahme sofort festschreiben: Die Datei kann vor der ersten Änderung verschwinden (Caches).
+                if let defaultsKey { UserDefaults.standard.set(data, forKey: defaultsKey) }
+            } else {
+                try LocalLibrary.moveAside(file)
+            }
+        } catch { readOnly = true }
     }
 
     public func current() -> AppSettings { Self.parse(raw) }
@@ -152,6 +164,7 @@ public actor SettingsStore {
     }
 
     private func persist() {
+        guard !readOnly else { return }
         if let defaultsKey, let data = try? JSONEncoder().encode(raw) { UserDefaults.standard.set(data, forKey: defaultsKey); return }
         guard let file else { return }
         do {
@@ -195,7 +208,7 @@ public actor SettingsStore {
         s.dataSaver = b(SettingsKey.dataSaver, true)
         s.autoplay = b(SettingsKey.autoplay, true)
         s.deviceLock = b(SettingsKey.deviceLock, false)
-        s.newVideoNotifications = b(SettingsKey.newVideoNotifications, true)
+        s.newVideoNotifications = b(SettingsKey.newVideoNotifications, false)
         s.kidsMode = b(SettingsKey.kidsMode, false)
         s.kidsDailyLimitMinutes = i(SettingsKey.kidsLimit, 0)
         s.kidsBedtimeHour = i(SettingsKey.kidsBedtime, 0)

@@ -56,6 +56,22 @@ final class PlaybackSourcePlannerTests: XCTestCase {
         XCTAssertEqual(only.source, .audioOnly(url: "https://x/140"))
     }
 
+    func testDubbedAudioNeverBeatsOriginalDespiteHigherBitrate() throws {
+        var original = aac(8, 48); original.xtags = "acont=original:lang=de"
+        var dubbed = aac(9, 256); dubbed.xtags = "acont=dubbed-auto:lang=en"
+        let p = playback(adaptive: [v(1, 1080), v(2, 720), dubbed, original])
+        let plan = try PlaybackSourcePlanner.plan(p)
+        XCTAssertEqual(plan.source, .separate(videoUrl: "https://x/1", audioUrl: "https://x/8", height: 1080))
+        XCTAssertEqual(plan.ladder.map(\.source), [.separate(videoUrl: "https://x/2", audioUrl: "https://x/8", height: 720)])
+        XCTAssertEqual(try PlaybackSourcePlanner.plan(p, audioOnly: true).source, .audioOnly(url: "https://x/8"))
+    }
+
+    func testAudioOnlyKeepsHlsFallback() throws {
+        let plan = try PlaybackSourcePlanner.plan(playback(adaptive: [aac(9, 128)], hls: "https://x/h.m3u8"), audioOnly: true)
+        XCTAssertEqual(plan.source, .audioOnly(url: "https://x/9"))
+        XCTAssertEqual(plan.hlsFallbackUrl, "https://x/h.m3u8")
+    }
+
     func testHugeLengthSecondsDoesNotTrap() throws {
         // Früher: `length * 1000 * 3 / 2` lief bei manipulierter Länge über (Absturz).
         var withDuration = aac(140, 128); withDuration.approxDurationMs = 5_000

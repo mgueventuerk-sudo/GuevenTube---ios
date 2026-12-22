@@ -162,6 +162,15 @@ final class LocalLibraryTests: XCTestCase {
         let s = await lib(f).recentSearches(); XCTAssertEqual(s, ["b", "a"])
     }
 
+    func testUnreadableFileIsNeitherMovedNorOverwritten() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ll\(UUID().uuidString)"); defer { try? FileManager.default.removeItem(at: dir) }
+        let f = dir.appendingPathComponent("lib.json")
+        try FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
+        await lib(f).addSearch("a")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: f.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("lib.json.corrupt").path))
+    }
+
     func testMissingFieldsGetDefaultsInsteadOfWipingData() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ll\(UUID().uuidString)"); defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

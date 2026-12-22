@@ -11,6 +11,7 @@ struct PlaylistsView: View {
     @State private var message: String?
     @State private var deleting: LocalPlaylistWithCount?
     @StateObject private var downloads = DownloadsModel()
+    @ObservedObject private var gate = KidsGate.shared
     private let library = AppEnvironment.shared.library
 
     var body: some View {
@@ -26,7 +27,7 @@ struct PlaylistsView: View {
                     Button("Umbenennen") { renameText = p.name; renaming = p }.tint(.blue)
                 }
                 .contextMenu {
-                    if p.itemCount > 0 {
+                    if p.itemCount > 0, !gate.active {
                         DownloadQualityMenu(title: "Alle herunterladen") { q in
                             Task {
                                 let items = await library.items(in: p.id).map {
@@ -89,6 +90,7 @@ struct PlaylistDetailView: View {
     @EnvironmentObject var app: AppModel
     let playlist: LocalPlaylistWithCount
     @State private var items: [VideoItem] = []
+    @ObservedObject private var gate = KidsGate.shared
     @StateObject private var downloads = DownloadsModel()
     private let library = AppEnvironment.shared.library
 
@@ -97,7 +99,7 @@ struct PlaylistDetailView: View {
             if items.isEmpty { Text("Die Playlist ist leer. Im Player über „Zu Playlist“ hinzufügen.").foregroundStyle(.secondary) }
             if !items.isEmpty {
                 Button { app.playQueue(items) } label: { Label("Alle abspielen", systemImage: "play.fill") }
-                DownloadAllMenu(videos: items, downloads: downloads)
+                if !gate.active { DownloadAllMenu(videos: items, downloads: downloads) }
             }
             ForEach(items, id: \.videoId) { v in
                 VideoRow(item: v)

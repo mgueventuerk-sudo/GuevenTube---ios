@@ -6,6 +6,7 @@ struct DownloadsView: View {
     /// `nil`: alle (Konto); sonst nur Video oder nur Ton (Mediathek).
     let kind: DownloadKind?
     @State private var deleting: DownloadRecord?
+    @ObservedObject private var gate = KidsGate.shared
     init(kind: DownloadKind? = nil) { self.kind = kind }
     private var records: [DownloadRecord] { model.records.filter { kind == nil || $0.kind == kind } }
 
@@ -20,7 +21,7 @@ struct DownloadsView: View {
                 }
                 .swipeActions {
                     Button("Löschen") { deleting = r }.tint(.red)
-                    if r.status == .failed { Button("Wiederholen") { model.retry(r) }.tint(.blue) }
+                    if r.status == .failed, !gate.active { Button("Wiederholen") { model.retry(r) }.tint(.blue) }
                 }
             }
         }
@@ -37,7 +38,7 @@ struct DownloadsView: View {
         switch r.status {
         case .queued: return "Wartet · \(r.qualityLabel)"
         case .running: return "\(r.stage ?? "Läuft") · \(r.progressPercent) %"
-        case .done: return "Fertig · \(r.qualityLabel) · in „Dateien“ unter GuevenTube/Downloads"
+        case .done: return "Fertig · \(r.qualityLabel)" + (gate.active ? "" : " · in „Dateien“ unter GuevenTube/Downloads")
         case .failed: return "Fehlgeschlagen: \(r.errorMessage ?? "unbekannt")"
         }
     }

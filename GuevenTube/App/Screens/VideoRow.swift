@@ -14,6 +14,7 @@ struct VideoRow: View {
     /// Standard: sofort abspielen. Der Kanal ersetzt das (Sheet erst schließen).
     var onPlay: (() -> Void)?
     @State private var branding: Branding = .original
+    @ObservedObject private var gate = KidsGate.shared
 
     var body: some View {
         Group {
@@ -35,12 +36,15 @@ struct VideoRow: View {
     private var title: String { branding.title ?? item.title }
     private var meta: String { [item.channelName, item.viewCountText, item.publishedText].compactMap { $0 }.joined(separator: " · ") }
 
+    /// Dauer bzw. „Live“ für VoiceOver (das Vorschaubild mit dem Schild ist ausgeblendet).
+    private var badgeText: String { item.isLive ? "Live" : item.durationSeconds.map(Self.format) ?? "" }
+
     private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button(action: play) { VideoThumbnail(url: thumbnailUrl, item: item, corner: GT.Metric.cornerCard) }
-                .buttonStyle(.plain).accessibilityLabel(title)
+                .buttonStyle(.plain).accessibilityHidden(true)  // der Textblock darunter ist derselbe Knopf
             HStack(alignment: .top, spacing: 4) {
-                Button(action: play) { texts(titleFont: .subheadline.weight(.semibold)) }.buttonStyle(.plain)
+                Button(action: play) { texts(titleFont: .subheadline.weight(.semibold)) }.buttonStyle(.plain).accessibilityValue(badgeText)
                 moreMenu
             }
         }
@@ -50,8 +54,8 @@ struct VideoRow: View {
 
     private var compact: some View {
         HStack(alignment: .top, spacing: 12) {
-            Button(action: play) { VideoThumbnail(url: thumbnailUrl, item: item).frame(width: 140) }.buttonStyle(.plain).accessibilityLabel(title)
-            Button(action: play) { texts(titleFont: .subheadline) }.buttonStyle(.plain)
+            Button(action: play) { VideoThumbnail(url: thumbnailUrl, item: item).frame(width: 140) }.buttonStyle(.plain).accessibilityHidden(true)
+            Button(action: play) { texts(titleFont: .subheadline) }.buttonStyle(.plain).accessibilityValue(badgeText)
             moreMenu
         }
         .listRowBackground(GT.background)
@@ -76,14 +80,14 @@ struct VideoRow: View {
     }
 
     @ViewBuilder private var actions: some View {
-        if link.isConnected {
+        if link.isConnected, !gate.active {
             Button("Auf Fernseher abspielen", systemImage: "tv") { link.play(item) }
             Button("Beim Fernseher einreihen", systemImage: "text.badge.plus") { link.addToQueue(item) }
         }
         Button("Später ansehen", systemImage: "clock") { Task { await AppEnvironment.shared.library.addToWatchLater(item) } }
-        if let url = ShareURL.video(item.videoId) { ShareLink(item: url) { Label("Link teilen", systemImage: "square.and.arrow.up") } }
+        if !gate.active, let url = ShareURL.video(item.videoId) { ShareLink(item: url) { Label("Link teilen", systemImage: "square.and.arrow.up") } }
         // Kein eigenes `DownloadsModel` je Zeile: erst beim Antippen eins anlegen (es lebt, bis sein Einreihen-Task fertig ist).
-        DownloadQualityMenu { DownloadsModel().enqueue(item, quality: $0) }
+        if !gate.active { DownloadQualityMenu { DownloadsModel().enqueue(item, quality: $0) } }
         if let id = item.channelId, let name = item.channelName {
             Button("Kanal „\(name)“ öffnen", systemImage: "person.crop.circle") { app.channelRoute = ChannelRef(channelId: id, name: name) }
         }

@@ -40,6 +40,18 @@ struct NoticeBanner: View {
     }
 }
 
+extension View {
+    /// Vollbild und Blätter verdecken das Banner aus `RootView`: dort ein eigenes zeigen.
+    func noticeBanner() -> some View {
+        overlay(alignment: .bottom) { NoticeBannerHost() }
+    }
+}
+
+private struct NoticeBannerHost: View {
+    @ObservedObject private var center = NoticeCenter.shared
+    var body: some View { NoticeBanner(center: center).padding(.bottom, 24).animation(.default, value: center.text) }
+}
+
 final class TabRouter: ObservableObject {
     /// `-tab N` als Startargument (nur für Bildschirmfotos in der CI); ohne Argument immer Start.
     @Published var tab = UserDefaults.standard.integer(forKey: "tab")

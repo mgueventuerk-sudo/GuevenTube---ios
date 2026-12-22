@@ -6,6 +6,7 @@ struct AccountView: View {
     @AppStorage(DeviceLock.defaultsKey) private var lockEnabled = false
     @State private var unlocked = false
     @State private var removing: AccountCredentials?
+    @ObservedObject private var gate = KidsGate.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -19,6 +20,7 @@ struct AccountView: View {
             .task { if !unlocked { unlocked = await DeviceLock.confirm("Konto und Einstellungen öffnen") } }
         } else {
             content.onChange(of: scenePhase) { _, p in if p == .background { unlocked = false } }
+                .noticeBanner()
         }
     }
 
@@ -28,7 +30,7 @@ struct AccountView: View {
                 Section {
                     NavigationLink("Einstellungen") { SettingsView() }
                     NavigationLink("Downloads") { DownloadsView() }
-                    NavigationLink("Fernseher (Fernbedienung)") { RemoteView() }
+                    if !gate.active { NavigationLink("Fernseher (Fernbedienung)") { RemoteView() } }
                 }
                 Section("Anmeldung") { signInSection }
                 if !model.log.isEmpty {
@@ -57,7 +59,8 @@ struct AccountView: View {
     }
 
     private func check(_ text: String, _ on: Bool) -> some View {
-        HStack { Text(text); Spacer(); if on { Image(systemName: "checkmark") } }.contentShape(Rectangle())
+        HStack { Text(text); Spacer(); if on { Image(systemName: "checkmark").accessibilityHidden(true) } }.contentShape(Rectangle())
+            .accessibilityElement(children: .combine).accessibilityAddTraits(on ? .isSelected : [])
     }
 
     @ViewBuilder private var signInSection: some View {
@@ -71,7 +74,9 @@ struct AccountView: View {
             // also auch „Abbrechen“. Genau das hat die Anmeldung eine Sekunde nach dem Öffnen von Safari beendet.
             Text("Öffne die Seite und gib diesen Code ein:")
             Text(code).font(.system(.largeTitle, design: .monospaced).bold()).textSelection(.enabled)
-            if let u = URL(string: qr) { Link(url, destination: u).buttonStyle(.borderless) }
+            // Im Kindermodus kein Link: er führt in den Browser. Die Adresse lässt sich auf einem anderen Gerät eingeben.
+            if gate.active { Text(url).textSelection(.enabled) }
+            else if let u = URL(string: qr) { Link(url, destination: u).buttonStyle(.borderless) }
             Button("Abbrechen", role: .cancel) { model.cancelSignIn() }.buttonStyle(.borderless)
         case .success(_, let name):
             Text("Angemeldet als \(name)")
