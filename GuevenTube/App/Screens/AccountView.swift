@@ -5,6 +5,7 @@ struct AccountView: View {
     @StateObject private var model = AccountModel()
     @AppStorage(DeviceLock.defaultsKey) private var lockEnabled = false
     @State private var unlocked = false
+    @State private var removing: AccountCredentials?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -41,11 +42,15 @@ struct AccountView: View {
                         Button { Task { await model.select(a.accountId) } } label: {
                             check(a.displayName + (a.needsReauth ? " – neu anmelden" : ""), model.activeId == a.accountId)
                         }
-                        .swipeActions { Button("Entfernen", role: .destructive) { Task { await model.remove(a.accountId) } } }
+                        .swipeActions { Button("Entfernen") { removing = a }.tint(.red) }
                     }
                 }
             }
             .navigationTitle("Konto")
+            .confirmationDialog("Konto entfernen?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                                titleVisibility: .visible, presenting: removing) { a in
+                Button("„\(a.displayName)“ entfernen", role: .destructive) { Task { await model.remove(a.accountId) } }
+            }
             .task { await model.refresh(); model.resumeIfPending() }
             .onChange(of: scenePhase) { _, p in if p == .active { Task { await model.refresh() }; model.resumeIfPending() } }
         }

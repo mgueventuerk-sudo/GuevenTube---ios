@@ -40,7 +40,7 @@ final class PinAttemptsTests: XCTestCase {
         XCTAssertEqual(PinAttempts.decode(s.encode()), s)
     }
     func testCorruptCounterIsNotTreatedAsClean() {
-        for raw in ["kaputt", "1:2", "1:2:3:4", "-1:0:0", "a:b:c"] {
+        for raw in ["kaputt", "1:2", "1:2:3:4:5", "-1:0:0", "a:b:c", "1:2:3:-4", "1:2:3:x"] {
             XCTAssertGreaterThan(PinAttempts.decode(raw).afterFailure(now: 0).remainingLockMs(now: 0), 0, raw)
         }
         XCTAssertEqual(PinAttempts.decode(nil), PinAttempts())
@@ -48,6 +48,16 @@ final class PinAttemptsTests: XCTestCase {
     func testClockSetBackDoesNotLockForever() {
         let locked = fail(PinAttempts(), PinAttempts.maxFailures, now: 10_000_000)
         XCTAssertEqual(locked.remainingLockMs(now: 0), PinAttempts.baseLockMs)
+    }
+    func testClockSetForwardDoesNotEndLockWithinSameBoot() {
+        let locked = (0..<PinAttempts.maxFailures).reduce(PinAttempts()) { a, _ in a.afterFailure(now: 1_000, uptime: 500) }
+        XCTAssertEqual(locked.lockedAtUptimeMs, 500)
+        XCTAssertEqual(PinAttempts.decode(locked.encode()), locked)
+        let farFuture: Int64 = 1_000 + 24 * 60 * 60 * 1000
+        XCTAssertEqual(locked.remainingLockMs(now: farFuture, uptime: 500 + 10_000), PinAttempts.baseLockMs - 10_000, "Uhr vorgestellt, Laufzeit erst 10 s")
+        XCTAssertEqual(locked.remainingLockMs(now: farFuture, uptime: 500 + PinAttempts.baseLockMs), 0)
+        XCTAssertEqual(locked.remainingLockMs(now: farFuture, uptime: 100), 0, "Neustart (kleinere Laufzeit): nur die Wanduhr zählt")
+        XCTAssertEqual(locked.remainingLockMs(now: 1_000, uptime: 100), PinAttempts.baseLockMs)
     }
 }
 
@@ -74,7 +84,7 @@ private final class MutableClock: @unchecked Sendable {
 
 final class ProfileLockTests: XCTestCase {
     private func make(_ store: FakeLockStore = FakeLockStore(), clock: MutableClock = MutableClock(1_000_000)) -> (ProfileLock, FakeLockStore, MutableClock) {
-        (ProfileLock(store: store, clock: { clock.now }, iterations: 5), store, clock)
+        (ProfileLock(store: store, clock: { clock.now }, uptime: { clock.now }, iterations: 5), store, clock)
     }
 
     func testWithoutPinEverythingIsOpen() async {
@@ -114,6 +124,19 @@ final class ProfileLockTests: XCTestCase {
         XCTAssertEqual(after, .ok)
         let counter = await store.plains["profile.pin.attempts"]
         XCTAssertNil(counter, "richtige PIN setzt den Zähler zurück")
+    }
+
+    func testClockSetForwardKeepsLockUntilUptimeElapsed() async throws {
+        let store = FakeLockStore(); let wall = MutableClock(1_000_000); let up = MutableClock(50_000)
+        let lock = ProfileLock(store: store, clock: { wall.now }, uptime: { up.now }, iterations: 5)
+        try await lock.setPin("4711")
+        for _ in 0..<5 { _ = await lock.verify("0000") }
+        wall.now += 24 * 60 * 60 * 1000   // Uhr einen Tag vorgestellt
+        let still = await lock.verify("4711")
+        if case .locked = still {} else { XCTFail("vorgestellte Uhr darf die Sperre nicht aufheben: \(still)") }
+        up.now += 31_000
+        let ok = await lock.verify("4711")
+        XCTAssertEqual(ok, .ok)
     }
 
     func testLockoutSurvivesRestart() async throws {
@@ -232,5 +255,35 @@ final class KidsTimeTests: XCTestCase {
         for _ in 0..<5 { _ = await guardian.unlock(pin: "0000") }
         let locked = await guardian.unlock(pin: "4711")
         XCTAssertEqual(locked, "Zu viele Versuche – bitte 31 s warten.")
+    }
+
+    func testClockSetBackDoesNotExtendUnlock() async throws {
+        let store = FakeLockStore()
+        let now = ms(2026, 11, 18, 15)
+        let clock = MutableClock(now)
+        let lock = ProfileLock(store: store, clock: { clock.now }, iterations: 3)
+        try await lock.setPin("4711")
+        let guardian = KidsTimeGuard(usage: InMemoryKidsUsageStore(), profileLock: lock, calendar: cal, nowMs: { clock.now })
+        let s = KidsSettings(kidsMode: true, kidsDailyLimitMinutes: 1)
+        for _ in 0..<4 { await guardian.tick(settings: s, playing: true, at: now) }
+        let ok = await guardian.unlock(pin: "4711")
+        XCTAssertNil(ok)
+        let earlier = now - 2 * 60 * 60 * 1000   // Uhr zwei Stunden zurück
+        let free = await guardian.tick(settings: s, playing: false, at: earlier)
+        XCTAssertNil(free)
+        let after = await guardian.tick(settings: s, playing: false, at: earlier + KidsTimeGuard.unlockMs)
+        XCTAssertNotNil(after, "höchstens `unlockMs` Freigabe, auch bei zurückgestellter Uhr")
+    }
+
+    func testConcurrentTicksDoNotLoseUsage() async {
+        let day = ms(2026, 11, 18, 15)
+        let guardian = KidsTimeGuard(usage: InMemoryKidsUsageStore(), profileLock: ProfileLock(store: FakeLockStore(), iterations: 1),
+                                     calendar: cal, nowMs: { day })
+        let s = KidsSettings(kidsMode: true)
+        await withTaskGroup(of: Void.self) { g in
+            for _ in 0..<40 { g.addTask { _ = await guardian.tick(settings: s, playing: true, at: day) } }
+        }
+        let used = await guardian.usedMinutesToday()
+        XCTAssertEqual(used, 40 * KidsTimeGuard.tickMs / 1000 / 60)
     }
 }

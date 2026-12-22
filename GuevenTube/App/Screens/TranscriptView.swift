@@ -17,7 +17,8 @@ struct TranscriptView: View {
         NavigationStack {
             List {
                 if let error { Text(error).foregroundStyle(.secondary) }
-                ForEach(shown, id: \.startMs) { l in
+                // Zwei Zeilen können dieselbe Startzeit haben: Position als Kennung.
+                ForEach(Array(shown.enumerated()), id: \.offset) { _, l in
                     Button { app.player.seek(toMs: l.startMs); dismiss() } label: {
                         HStack(alignment: .top) {
                             Text(VideoRow.format(l.startMs / 1000)).font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)

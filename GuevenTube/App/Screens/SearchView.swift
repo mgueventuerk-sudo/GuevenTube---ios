@@ -19,6 +19,8 @@ struct SearchView: View {
     @State private var generation = 0
     @StateObject private var downloads = DownloadsModel()
     @State private var recent: [String] = []
+    /// Läuft gerade `open(playlist)`: weitere Tipps starten die Wiedergabe nicht mehrfach.
+    @State private var openingPlaylist = false
     private let library = AppEnvironment.shared.library
 
     var body: some View {
@@ -147,7 +149,7 @@ struct SearchView: View {
                     }
                     Spacer()
                 }
-            }.buttonStyle(.plain).listRowBackground(GT.background)
+            }.buttonStyle(.plain).disabled(openingPlaylist).listRowBackground(GT.background)
                 .contextMenu {
                     if p.isMix {
                         DownloadQualityMenu(title: "Mix-Auswahl herunterladen") { downloads.enqueue(mix: p, quality: $0, using: app.env.innerTube) }
@@ -213,7 +215,8 @@ struct SearchView: View {
 
     private func open(_ p: PlaylistItem) async {
         if p.isMix, let id = p.firstVideoId { app.play(VideoItem(videoId: id, title: p.title, channelName: p.ownerName, thumbnailUrl: p.thumbnailUrl ?? InnerTubeParser.fallbackThumbnail(id))); return }
-        guard let browseId = p.browseId else { return }
+        guard let browseId = p.browseId, !openingPlaylist else { return }
+        openingPlaylist = true; defer { openingPlaylist = false }
         do {
             let page = InnerTubeParser.parseFeed(try await app.env.innerTube.browse(browseId: browseId), defaultShelfTitle: p.title)
             let items = page.shelves.flatMap(\.items)

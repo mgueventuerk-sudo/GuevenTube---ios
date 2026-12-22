@@ -44,6 +44,12 @@ final class LinkModel: ObservableObject {
 
     func startDiscovery() {
         discovery.onChange = { [weak self] found in Task { @MainActor in self?.discovered = found } }
+        discovery.onLocalNetworkDenied = { [weak self] in
+            Task { @MainActor in
+                guard let self, self.connection == .idle else { return }
+                self.connection = .failed("Kein Zugriff aufs lokale Netzwerk. Bitte in den Einstellungen unter GuevenTube „Lokales Netzwerk“ erlauben.")
+            }
+        }
         discovery.start()
         Task { await refreshPaired() }
     }
@@ -57,9 +63,10 @@ final class LinkModel: ObservableObject {
         startPair(name: tv.name, fingerprint: tv.fingerprint, token: nil) { try await NWFrameTransport.connect(endpoint: tv.endpoint) }
     }
 
-    /// Kopplung über den QR-Code (Fingerabdruck + Token, ohne Rückfrage).
-    func pair(with request: PairRequest) {
-        startPair(name: request.name, fingerprint: request.fingerprint, token: request.token) {
+    /// Kopplung über den QR-Code (Fingerabdruck + Token, ohne Rückfrage). [requireCode]: Token verwerfen, damit der
+    /// Vergleichscode immer erscheint – für Links von außen (jede Webseite kann Token und Fingerabdruck vorgeben).
+    func pair(with request: PairRequest, requireCode: Bool = false) {
+        startPair(name: request.name, fingerprint: request.fingerprint, token: requireCode ? nil : request.token) {
             try await NWFrameTransport.connect(host: request.host, port: request.port)
         }
     }

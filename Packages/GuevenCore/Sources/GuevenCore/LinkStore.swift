@@ -53,6 +53,9 @@ public final class LinkAuditLog: @unchecked Sendable {
     private func load() -> [Entry] { store.string(Self.key).flatMap { try? JSONDecoder().decode([Entry].self, from: Data($0.utf8)) } ?? [] }
 }
 
+/// Der Speicher der Kopplungen ist gerade nicht lesbar (Keychain gesperrt); es wurde nichts geschrieben.
+public struct LinkStoreUnreadable: Error, Equatable { public init() {} }
+
 /// Gespeicherte Kopplungen und die eigene Geräte-ID im sicheren Speicher (iOS: Keychain).
 public actor LinkStore {
     static let keyDevices = "link.devices", keyDeviceId = "link.device_id", maxDevices = 8
@@ -63,6 +66,8 @@ public actor LinkStore {
     public func deviceId() async -> String {
         if let id = await secrets.secret(Self.keyDeviceId), !id.isEmpty { return id }
         let id = UUID().uuidString.lowercased()
+        // Gespeicherte ID gerade nicht lesbar: nicht überschreiben (sonst kennt der Fernseher das Handy nicht mehr).
+        if await isUnreadable(Self.keyDeviceId) { return id }
         try? await secrets.setSecret(Self.keyDeviceId, id)
         return id
     }
@@ -73,9 +78,18 @@ public actor LinkStore {
     }
     /// Ersetzt ein Gerät mit gleicher ID; behält höchstens 8 (die zuletzt gespeicherten).
     public func save(_ device: PairedDevice) async throws {
-        let updated = Array((await load().filter { $0.id != device.id } + [device]).suffix(Self.maxDevices))
+        let updated = Array((try await loadForWrite().filter { $0.id != device.id } + [device]).suffix(Self.maxDevices))
         try await persist(updated)
     }
-    public func remove(_ deviceId: String) async throws { try await persist(await load().filter { $0.id != deviceId }) }
+    public func remove(_ deviceId: String) async throws { try await persist(try await loadForWrite().filter { $0.id != deviceId }) }
+    /// Wie `load()`, wirft aber bei unlesbarem Eintrag, statt ihn als leer zu behandeln und alle Kopplungen zu ersetzen.
+    private func loadForWrite() async throws -> [PairedDevice] {
+        if await isUnreadable(Self.keyDevices) { throw LinkStoreUnreadable() }
+        return await load()
+    }
+    private func isUnreadable(_ key: String) async -> Bool {
+        guard let reader = secrets as? SecretReading else { return false }
+        return await reader.readSecret(key) == .unreadable
+    }
     private func persist(_ d: [PairedDevice]) async throws { try await secrets.setSecret(Self.keyDevices, String(decoding: try JSONEncoder().encode(d), as: UTF8.self)) }
 }

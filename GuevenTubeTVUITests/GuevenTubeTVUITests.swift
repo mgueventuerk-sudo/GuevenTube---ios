@@ -40,6 +40,9 @@ final class GuevenTubeTVUITests: XCTestCase {
         press(.select)
         XCTAssertTrue(app.buttons["Musik"].firstMatch.isSelected, "Musik-Welt lässt sich nicht wählen")
         snap("tv-welt-musik")
+        // Die Wahl wird gespeichert: zurück auf Video, sonst hängt der nächste Test ohne `-appMode` von der Reihenfolge ab.
+        press(.left); press(.select)
+        XCTAssertTrue(app.buttons["Video"].firstMatch.isSelected, "Zurück zur Video-Welt klappt nicht")
     }
 
     func testFocusWalksAcrossTabs() {

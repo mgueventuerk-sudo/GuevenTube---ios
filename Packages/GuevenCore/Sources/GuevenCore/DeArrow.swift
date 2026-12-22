@@ -42,8 +42,9 @@ actor AsyncLimiter {
     }
 }
 
-/// DeArrow (Anti-Clickbait): `/api/branding?videoID=…` liefert Community-Titel und Zeitstempel für ungespoilerte
-/// Vorschaubilder. Gibt es keinen Eintrag (HTTP 404) oder ist der Dienst nicht erreichbar, bleibt es beim
+/// DeArrow (Anti-Clickbait): `/api/branding/{Hash-Präfix}` liefert Community-Titel und Zeitstempel für ungespoilerte
+/// Vorschaubilder. k-Anonymität wie bei SponsorBlock: gesendet werden nur die ersten 4 Hex-Zeichen des SHA-256 der
+/// Video-ID, die Antwort enthält alle passenden Videos (Schlüssel = Video-ID); unser Eintrag wird lokal herausgesucht. Gibt es keinen Eintrag (HTTP 404) oder ist der Dienst nicht erreichbar, bleibt es beim
 /// Original. Abweichung von Android: ein Netzfehler wird nicht gespeichert (dort hielt er 24 h auf der Platte vor).
 public actor DeArrowClient {
     public static let apiBase = "https://sponsor.ajay.app"
@@ -104,11 +105,10 @@ public actor DeArrowClient {
 
     /// `nil` = Fehler (nicht speichern), sonst Ergebnis (auch „kein Eintrag“).
     private func fetch(_ videoId: String) async throws -> Branding? {
-        var components = URLComponents(string: "\(Self.apiBase)/api/branding")!
-        components.queryItems = [URLQueryItem(name: "videoID", value: videoId)]
+        let url = URL(string: "\(Self.apiBase)/api/branding/\(SponsorBlockClient.sha256Prefix(videoId))")!
         let response: HTTPResponse
         do {
-            response = try await transport.send(HTTPRequest(url: components.url!, headers: ["User-Agent": Self.userAgent]))
+            response = try await transport.send(HTTPRequest(url: url, headers: ["User-Agent": Self.userAgent]))
         } catch is CancellationError {
             throw CancellationError()
         } catch { return nil }
@@ -118,7 +118,9 @@ public actor DeArrowClient {
     }
 
     func parse(_ videoId: String, _ body: Data) -> Branding {
-        guard let dto = try? JSONDecoder().decode(BrandingDto.self, from: body) else { return .original }
+        // Nur den eigenen Eintrag dekodieren: ein ungewöhnlicher Eintrag eines fremden Videos stört so nicht.
+        guard let entry = (try? JSONParser.parse(body))?.obj(videoId),
+              let dto = try? JSONDecoder().decode(BrandingDto.self, from: Data(entry.serialized().utf8)) else { return .original }
         func usable(_ locked: Bool?, _ votes: Int?, _ original: Bool?) -> Bool { ((locked ?? false) || (votes ?? 0) >= 0) && !(original ?? false) }
         var title = dto.titles?.first { usable($0.locked, $0.votes, $0.original) }?.title
         if title?.hasPrefix(">") == true { title?.removeFirst() }

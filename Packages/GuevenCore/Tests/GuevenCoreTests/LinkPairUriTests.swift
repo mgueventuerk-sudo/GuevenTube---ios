@@ -34,6 +34,14 @@ final class LinkPairUriTests: XCTestCase {
         }
     }
 
+    func testRejectsIpv4WithLeadingZeros() {
+        // „010.1.2.3“ läse `getaddrinfo` womöglich oktal (8.1.2.3, öffentlich) – nie als Heimnetz durchlassen.
+        for h in ["010.1.2.3", "192.168.01.1", "10.0.0.05", "00.0.0.0", "127.000.0.1"] {
+            XCTAssertFalse(LinkPairUri.isLocalNetworkHost(h), h)
+        }
+        XCTAssertTrue(LinkPairUri.isLocalNetworkHost("10.0.0.0"))
+    }
+
     func testRejectsBadIpv6() {
         for h in ["fe80::1::2", "fe80:1", ":::", "fe80::1%en0", "1:2:3:4:5:6:7:8:9", "fe80::12345"] {
             XCTAssertFalse(LinkPairUri.isLocalNetworkHost(h), h)

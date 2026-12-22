@@ -7,6 +7,10 @@ struct RemoteView: View {
     @ObservedObject private var link = LinkModel.shared
     @State private var scanning = false
     @State private var text = ""
+    /// Nach dem Senden wird das Feld geleert; diese Änderung darf nicht als leerer Text an den Fernseher gehen.
+    @State private var skipNextTextChange = false
+    @State private var forgetting: PairedDevice?
+    @State private var confirmClearQueue = false
 
     var body: some View {
         List {
@@ -15,6 +19,13 @@ struct RemoteView: View {
             devicesSection
         }
         .navigationTitle("Fernseher")
+        .confirmationDialog("Fernseher vergessen?", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
+                            titleVisibility: .visible, presenting: forgetting) { tv in
+            Button("„\(tv.name)“ vergessen", role: .destructive) { link.forget(tv.id) }
+        } message: { _ in Text("Danach muss der Fernseher neu gekoppelt werden.") }
+        .confirmationDialog("Warteschlange leeren?", isPresented: $confirmClearQueue, titleVisibility: .visible) {
+            Button("Warteschlange leeren", role: .destructive) { link.clearQueue() }
+        }
         .task { link.startDiscovery() }
         .onDisappear { link.stopDiscovery() }
         .sheet(isPresented: $scanning) {
@@ -68,11 +79,15 @@ struct RemoteView: View {
                 HStack(spacing: 28) {
                     Spacer()
                     Button { link.control(LinkMessage.actionSeekBy, value: -10_000) } label: { Image(systemName: "gobackward.10") }
+                        .accessibilityLabel("10 Sekunden zurück")
                     Button { link.control(LinkMessage.actionToggle) } label: {
                         Image(systemName: s.isBuffering ? "hourglass" : (s.isPlaying ? "pause.circle.fill" : "play.circle.fill")).font(.system(size: 44))
                     }
+                    .accessibilityLabel(s.isPlaying ? "Pause" : "Abspielen")
                     Button { link.control(LinkMessage.actionSeekBy, value: 10_000) } label: { Image(systemName: "goforward.10") }
+                        .accessibilityLabel("10 Sekunden vor")
                     Button { link.control(LinkMessage.actionNext) } label: { Image(systemName: "forward.end.fill") }
+                        .accessibilityLabel("Nächstes Video")
                     Spacer()
                 }
                 .font(.title2).buttonStyle(.borderless)
@@ -91,7 +106,7 @@ struct RemoteView: View {
                         if let c = v.channelName { Text(c).font(.caption).foregroundStyle(.secondary) }
                     }
                 }
-                Button("Warteschlange leeren", role: .destructive) { link.clearQueue() }
+                Button("Warteschlange leeren", role: .destructive) { confirmClearQueue = true }
             }
         }
     }
@@ -108,8 +123,11 @@ struct RemoteView: View {
         Section("Text an den Fernseher") {
             TextField("Suchbegriff eingeben", text: $text)
                 .submitLabel(.send)
-                .onSubmit { link.sendText(text, submit: true); text = "" }
-                .onChange(of: text) { _, new in link.sendText(new, submit: false) }
+                .onSubmit { link.sendText(text, submit: true); if !text.isEmpty { skipNextTextChange = true; text = "" } }
+                .onChange(of: text) { _, new in
+                    if skipNextTextChange { skipNextTextChange = false; return }
+                    link.sendText(new, submit: false)
+                }
         }
     }
 
@@ -125,7 +143,7 @@ struct RemoteView: View {
                         if link.discovered.contains(where: { $0.tvId == tv.id }) { Image(systemName: "wifi").foregroundStyle(.green) }
                     }.contentShape(Rectangle())
                 }
-                .swipeActions { Button("Vergessen", role: .destructive) { link.forget(tv.id) } }
+                .swipeActions { Button("Vergessen") { forgetting = tv }.tint(.red) }
             }
         }
         Section {
@@ -168,6 +186,8 @@ struct QRScannerView: UIViewControllerRepresentable {
     final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
         var onCode: ((String) -> Void)?
         private let session = AVCaptureSession()
+        /// Starten und Stoppen laufen auf derselben seriellen Queue (beides blockiert und darf sich nicht überholen).
+        private let sessionQueue = DispatchQueue(label: "GuevenTube.QRScanner.session")
         private var done = false
 
         override func viewDidLoad() {
@@ -190,7 +210,7 @@ struct QRScannerView: UIViewControllerRepresentable {
             let layer = AVCaptureVideoPreviewLayer(session: session)
             layer.frame = view.bounds; layer.videoGravity = .resizeAspectFill
             view.layer.addSublayer(layer)
-            DispatchQueue.global(qos: .userInitiated).async { [session] in session.startRunning() }
+            sessionQueue.async { [session] in session.startRunning() }
         }
 
         private func showDenied() {
@@ -206,7 +226,7 @@ struct QRScannerView: UIViewControllerRepresentable {
 
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
-            if session.isRunning { session.stopRunning() }
+            sessionQueue.async { [session] in if session.isRunning { session.stopRunning() } }
         }
 
         func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject], from connection: AVCaptureConnection) {

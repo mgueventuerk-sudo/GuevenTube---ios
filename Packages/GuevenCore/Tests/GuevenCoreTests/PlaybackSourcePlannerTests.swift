@@ -12,8 +12,9 @@ final class PlaybackSourcePlannerTests: XCTestCase {
     private func vp9(_ itag: Int, _ h: Int) -> StreamFormat { fmt(itag, "video/webm; codecs=\"vp9\"", h: h) }
     private func aac(_ itag: Int, _ br: Int64) -> StreamFormat { fmt(itag, "audio/mp4; codecs=\"mp4a.40.2\"", br: br) }
     private func opus(_ itag: Int, _ br: Int64) -> StreamFormat { fmt(itag, "audio/webm; codecs=\"opus\"", br: br) }
-    private func playback(adaptive: [StreamFormat] = [], muxed: [StreamFormat] = [], hls: String? = nil, live: Bool = false, throttled: Bool = false, loudness: Double? = nil) -> ResolvedPlayback {
-        let details = VideoDetails(videoId: "v", title: "T", author: "A", channelId: nil, lengthSeconds: 10, viewCount: nil, shortDescription: "", isLive: live, thumbnailUrl: "")
+    private func playback(adaptive: [StreamFormat] = [], muxed: [StreamFormat] = [], hls: String? = nil, live: Bool = false, throttled: Bool = false, loudness: Double? = nil,
+                          lengthSeconds: Int64 = 10) -> ResolvedPlayback {
+        let details = VideoDetails(videoId: "v", title: "T", author: "A", channelId: nil, lengthSeconds: lengthSeconds, viewCount: nil, shortDescription: "", isLive: live, thumbnailUrl: "")
         let d = PlayerData(playability: Playability(status: "OK", reason: nil), details: details, adaptiveFormats: adaptive, muxedFormats: muxed, hlsManifestUrl: hls,
                            expiresInSeconds: nil, captions: [], loudnessDb: loudness, storyboardSpec: nil, serverAbrStreamingUrl: nil, ustreamerConfig: nil)
         var p = ResolvedPlayback(videoId: "v", playerData: d, adaptiveFormats: adaptive, muxedFormats: muxed, resolvedAtMs: 0, expiresAtMs: 1, clientLabel: "t", userAgent: "UA/1", attempts: [])
@@ -53,6 +54,13 @@ final class PlaybackSourcePlannerTests: XCTestCase {
         // Gibt es nur die unplausible Spur, wird sie trotzdem gespielt.
         let only = try PlaybackSourcePlanner.plan(playback(adaptive: [long]), audioOnly: true)
         XCTAssertEqual(only.source, .audioOnly(url: "https://x/140"))
+    }
+
+    func testHugeLengthSecondsDoesNotTrap() throws {
+        // Früher: `length * 1000 * 3 / 2` lief bei manipulierter Länge über (Absturz).
+        var withDuration = aac(140, 128); withDuration.approxDurationMs = 5_000
+        let plan = try PlaybackSourcePlanner.plan(playback(adaptive: [withDuration], lengthSeconds: Int64.max), audioOnly: true)
+        XCTAssertEqual(plan.source, .audioOnly(url: "https://x/140"))
     }
 
     func testAudioOnlyWithoutAacFailsLoudlyInsteadOfPlayingOpus() {

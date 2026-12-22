@@ -137,6 +137,20 @@ final class DownloadsTests: XCTestCase {
         let empty = await DownloadStore(file: f).all(); XCTAssertTrue(empty.isEmpty)
     }
 
+    func testCorruptFileKeptAsideAndMissingFieldsTolerated() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dl\(UUID().uuidString)"); defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = dir.appendingPathComponent("d.json")
+        try Data("{kaputt".utf8).write(to: f)
+        let s = DownloadStore(file: f)
+        await s.insert(DownloadRecord(id: 0, videoId: "v", title: "T", kind: .video, qualityLabel: "Q", status: .queued, createdAt: 1, updatedAt: 1))
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("d.json.corrupt")), Data("{kaputt".utf8))
+        // Ältere Datei ohne Felder mit Standardwert (und ohne `nextId`): bleibt lesbar.
+        try Data(#"{"rows":[{"id":7,"videoId":"v","title":"T","kind":"AUDIO","qualityLabel":"Nur Ton","status":"DONE","createdAt":1,"updatedAt":2}]}"#.utf8).write(to: f)
+        let old = await DownloadStore(file: f).all()
+        XCTAssertEqual(old.first?.id, 7); XCTAssertEqual(old.first?.threadCount, 4); XCTAssertEqual(old.first?.progressPercent, 0)
+    }
+
     func testRepositoryEnqueueRetryDeleteResume() async {
         let store = DownloadStore(), sched = FakeScheduler()
         final class Removed: @unchecked Sendable { var paths: [String] = [] }

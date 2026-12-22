@@ -29,6 +29,10 @@ struct StartView: View {
                     Button("Weitere Videos konnten nicht geladen werden – erneut versuchen") { Task { await more() } }
                         .listRowBackground(GT.background)
                 }
+                // Rückfall, falls mehrere Seiten nacheinander nur Dubletten brachten (dann gibt es keine neue letzte Zeile).
+                if continuation != nil, !loading, !loadingMore, !moreFailed, !shelves.isEmpty {
+                    Button("Mehr laden") { Task { await more() } }.listRowBackground(GT.background)
+                }
             }
             .gtList()
             .overlay { if loading && shelves.isEmpty { ProgressView() } }
@@ -45,23 +49,29 @@ struct StartView: View {
     }
 
     /// YouTube liefert die Startseite in Abschnitten: beim Erreichen des Endes die Fortsetzung laden, ohne Dubletten.
+    /// Seiten, die nach dem Entfernen der Dubletten nichts Neues bringen, werden gleich übersprungen (höchstens 4 je Aufruf).
     private func more() async {
-        guard let c = continuation, !loadingMore, !loading else { return }
+        guard continuation != nil, !loadingMore, !loading else { return }
         let gen = generation
         loadingMore = true; moreFailed = false; defer { if gen == generation { loadingMore = false } }
-        do {
-            let page = InnerTubeParser.parseFeed(try await app.env.innerTube.browse(browseId: nil, continuation: c), defaultShelfTitle: "Mehr")
-            guard gen == generation else { return }
-            var seen = Set(shelves.flatMap { $0.items.map(\.videoId) })
-            let fresh = page.shelves.compactMap { s -> Shelf? in
-                let items = s.items.filter { seen.insert($0.videoId).inserted }
-                guard !items.isEmpty else { return nil }
-                var kept = s; kept.items = items
-                return kept
-            }
-            shelves += fresh
-            continuation = (page.continuation == c || fresh.isEmpty && page.continuation == nil) ? nil : page.continuation
-        } catch { if gen == generation { moreFailed = true } }
+        var tries = 0
+        while tries < 4, let c = continuation {
+            tries += 1
+            do {
+                let page = InnerTubeParser.parseFeed(try await app.env.innerTube.browse(browseId: nil, continuation: c), defaultShelfTitle: "Mehr")
+                guard gen == generation else { return }
+                var seen = Set(shelves.flatMap { $0.items.map(\.videoId) })
+                let fresh = page.shelves.compactMap { s -> Shelf? in
+                    let items = s.items.filter { seen.insert($0.videoId).inserted }
+                    guard !items.isEmpty else { return nil }
+                    var kept = s; kept.items = items
+                    return kept
+                }
+                shelves += fresh
+                continuation = (page.continuation == c || fresh.isEmpty && page.continuation == nil) ? nil : page.continuation
+                if !fresh.isEmpty { return }
+            } catch { if gen == generation { moreFailed = true }; return }
+        }
     }
 
     private func load() async {

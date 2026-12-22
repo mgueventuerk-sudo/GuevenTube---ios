@@ -101,4 +101,10 @@ final class ParserEdgeCaseTests: XCTestCase {
         XCTAssertEqual(page.correction?.correctedQuery, "daft punk"); XCTAssertEqual(page.correction?.autoCorrected, true)
         XCTAssertTrue(page.results.isEmpty)
     }
+
+    func testHostileThumbnailWidthDoesNotTrap() throws {
+        // Früher: `abs(width - preferredWidth)` lief bei Int.min über (Absturz).
+        let thumbs = try XCTUnwrap(JSONParser.parse(#"[{"url":"https://t/a.jpg","width":-9223372036854775808},{"url":"https://t/b.jpg","width":640}]"#).arrayValue)
+        XCTAssertEqual(thumbs.bestThumbnailUrl(), "https://t/b.jpg")
+    }
 }

@@ -11,9 +11,11 @@ public struct PinAttempts: Equatable, Sendable {
     public var failures = 0
     public var lockouts = 0
     public var lockedUntilMs: Int64 = 0
+    /// Monotone Laufzeit (ms seit Systemstart) beim Beginn der Sperre; `nil` bei älteren Zählern.
+    public var lockedAtUptimeMs: Int64?
 
-    public init(failures: Int = 0, lockouts: Int = 0, lockedUntilMs: Int64 = 0) {
-        self.failures = failures; self.lockouts = lockouts; self.lockedUntilMs = lockedUntilMs
+    public init(failures: Int = 0, lockouts: Int = 0, lockedUntilMs: Int64 = 0, lockedAtUptimeMs: Int64? = nil) {
+        self.failures = failures; self.lockouts = lockouts; self.lockedUntilMs = lockedUntilMs; self.lockedAtUptimeMs = lockedAtUptimeMs
     }
 
     public static func lockDurationMs(level: Int) -> Int64 {
@@ -22,28 +24,38 @@ public struct PinAttempts: Equatable, Sendable {
     }
 
     /// Verbleibende Sperrzeit; höchstens die Dauer der aktuellen Stufe (zurückgestellte Uhr ≠ Dauersperre).
-    public func remainingLockMs(now: Int64) -> Int64 {
+    /// Mit [uptime] muss die Dauer zusätzlich nach der monotonen Laufzeit vergangen sein (vorgestellte Uhr hebt die Sperre
+    /// nicht auf). Ist die Laufzeit kleiner als beim Sperren, lag ein Neustart dazwischen: dann zählt nur die Wanduhr.
+    public func remainingLockMs(now: Int64, uptime: Int64? = nil) -> Int64 {
         let cap = lockouts > 0 ? Self.lockDurationMs(level: lockouts) : 0
-        return min(max(lockedUntilMs - now, 0), cap)
+        let wall = min(max(lockedUntilMs - now, 0), cap)
+        guard let uptime, let start = lockedAtUptimeMs, uptime >= start else { return wall }
+        return max(wall, max(cap - (uptime - start), 0))
     }
 
-    public func afterFailure(now: Int64) -> PinAttempts {
+    public func afterFailure(now: Int64, uptime: Int64? = nil) -> PinAttempts {
         let failed = failures + 1
         if failed < Self.maxFailures { var copy = self; copy.failures = failed; return copy }
         let level = lockouts + 1
-        return PinAttempts(failures: 0, lockouts: level, lockedUntilMs: now + Self.lockDurationMs(level: level))
+        return PinAttempts(failures: 0, lockouts: level, lockedUntilMs: now + Self.lockDurationMs(level: level), lockedAtUptimeMs: uptime)
     }
 
-    public func encode() -> String { "\(failures):\(lockouts):\(lockedUntilMs)" }
+    /// `fehler:sperren:bis` und, falls bekannt, `:laufzeitBeimSperren`.
+    public func encode() -> String {
+        let base = "\(failures):\(lockouts):\(lockedUntilMs)"
+        return lockedAtUptimeMs.map { "\(base):\($0)" } ?? base
+    }
 
     /// Unlesbarer Zähler gilt nicht als „keine Fehler“: der nächste Fehlversuch sperrt (fail-closed).
     public static func decode(_ raw: String?) -> PinAttempts {
         guard let raw else { return PinAttempts() }
-        let parts = raw.split(separator: ":", omittingEmptySubsequences: false).compactMap { Int64($0) }
-        if parts.count != 3 || raw.split(separator: ":", omittingEmptySubsequences: false).count != 3 || parts.contains(where: { $0 < 0 }) {
+        let fields = raw.split(separator: ":", omittingEmptySubsequences: false)
+        let parts = fields.compactMap { Int64($0) }
+        if !(3...4).contains(fields.count) || parts.count != fields.count || parts.contains(where: { $0 < 0 }) {
             return PinAttempts(failures: maxFailures - 1)
         }
-        return PinAttempts(failures: Int(min(parts[0], Int64(maxFailures))), lockouts: Int(min(parts[1], maxLevel)), lockedUntilMs: parts[2])
+        return PinAttempts(failures: Int(min(parts[0], Int64(maxFailures))), lockouts: Int(min(parts[1], maxLevel)), lockedUntilMs: parts[2],
+                           lockedAtUptimeMs: parts.count == 4 ? parts[3] : nil)
     }
 }
 
@@ -78,12 +90,15 @@ public actor ProfileLock {
 
     private let store: ProfileLockStore
     private let clock: @Sendable () -> Int64
+    /// Monotone Laufzeit in ms (läuft unabhängig von der einstellbaren Uhr, beginnt beim Systemstart neu).
+    private let uptime: @Sendable () -> Int64
     private let gate = AsyncLimiter(1)
     private let iterations: Int
 
     public init(store: ProfileLockStore, clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
+                uptime: @escaping @Sendable () -> Int64 = { Int64(ProcessInfo.processInfo.systemUptime * 1000) },
                 iterations: Int = ProfileLock.defaultIterations) {
-        self.store = store; self.clock = clock; self.iterations = iterations
+        self.store = store; self.clock = clock; self.uptime = uptime; self.iterations = iterations
     }
 
     /// Auch ein gerade nicht entschlüsselbarer Eintrag zählt als gesetzte PIN.
@@ -98,9 +113,10 @@ public actor ProfileLock {
         let salt = (0..<16).map { _ in UInt8.random(in: 0...255, using: &rng) }
         let hash = derive(pin, salt)
         await gate.acquire()
-        await store.putSecret(Self.keyPin, "\(Self.hex(salt)):\(Self.hex(hash))")
-        // `putSecret` meldet Schreibfehler nicht: ohne Nachprüfung stünde „PIN gesetzt“, aber kein Hash im Speicher.
-        guard await store.hasSecretEntry(Self.keyPin) else { await gate.release(); throw StorageFailed() }
+        let value = "\(Self.hex(salt)):\(Self.hex(hash))"
+        await store.putSecret(Self.keyPin, value)
+        // `putSecret` meldet Schreibfehler nicht: zurücklesen und vergleichen (ein bloßer Eintrag könnte die alte PIN sein).
+        guard await store.secret(Self.keyPin) == value else { await gate.release(); throw StorageFailed() }
         await store.putPlain([Self.keyPinConfigured: Self.flagSet, Self.keyAttempts: nil])
         await gate.release()
     }
@@ -129,9 +145,9 @@ public actor ProfileLock {
             }
             return .ok
         }
-        let now = clock()
+        let now = clock(), up = uptime()
         let attempts = PinAttempts.decode(await store.plain(Self.keyAttempts))
-        let remaining = attempts.remainingLockMs(now: now)
+        let remaining = attempts.remainingLockMs(now: now, uptime: up)
         if remaining > 0 { return .locked(seconds: remaining / 1000 + 1) }
         let parts = stored.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 2, let salt = Self.unhex(parts[0]), let expected = Self.unhex(parts[1]), !salt.isEmpty, !expected.isEmpty else {
@@ -141,7 +157,7 @@ public actor ProfileLock {
             if attempts != PinAttempts() { await store.putPlain([Self.keyAttempts: nil]) }
             return .ok
         }
-        await store.putPlain([Self.keyAttempts: attempts.afterFailure(now: now).encode()])
+        await store.putPlain([Self.keyAttempts: attempts.afterFailure(now: now, uptime: up).encode()])
         return .wrong
     }
 

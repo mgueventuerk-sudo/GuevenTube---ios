@@ -67,10 +67,11 @@ struct MoreIcon: View {
 struct LibraryTile: View {
     let title: String
     let icon: String
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         VStack(spacing: 6) {
             Image(systemName: icon).font(.title2).foregroundStyle(GT.accent)
-            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8)
+            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.primary).lineLimit(typeSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, minHeight: 84)
         .glassSurface(RoundedRectangle(cornerRadius: GT.Metric.cornerCard, style: .continuous))

@@ -115,7 +115,8 @@ public extension Array where Element == JSON {
         var best: (url: String, width: Int)?
         for node in self {
             guard let url = node.str("url") else { continue }
-            let width = node.int("width") ?? 0
+            // Begrenzen: ein manipulierter Wert (z. B. Int.min) ließe `abs(width - preferredWidth)` überlaufen (Absturz).
+            let width = Swift.max(0, Swift.min(node.int("width") ?? 0, 1_000_000))
             if best == nil || abs(width - preferredWidth) < abs(best!.width - preferredWidth) { best = (url, width) }
         }
         return best.map { normalizeUrl($0.url) }

@@ -83,10 +83,17 @@ public struct KeychainSecretBackend: SecretBackend {
 
 // MARK: Adapter
 
+/// Optional zu `SecretStoring`: unterscheidet „fehlt“ von „vorhanden, aber nicht lesbar“, damit niemand einen gerade
+/// gesperrten Eintrag für leer hält und überschreibt.
+public protocol SecretReading: Sendable {
+    func readSecret(_ key: String) async -> SecretRead
+}
+
 /// `SecretStoring` (visitorData, Kopplungen) auf dem Backend. Unlesbare Einträge zählen als „nicht vorhanden“.
-public struct BackendSecretStore: SecretStoring {
+public struct BackendSecretStore: SecretStoring, SecretReading {
     private let backend: SecretBackend
     public init(backend: SecretBackend) { self.backend = backend }
+    public func readSecret(_ key: String) async -> SecretRead { backend.read(key) }
     public func secret(_ key: String) async -> String? {
         if case .value(let d) = backend.read(key) { return String(data: d, encoding: .utf8) }
         return nil
@@ -137,14 +144,15 @@ public actor KeychainAccountStore: AccountCredentialStore {
 
     /// Alle Konten, nach Anlagezeitpunkt (unlesbare werden übersprungen).
     public func allAccounts() -> [AccountCredentials] {
-        ids().compactMap(load).sorted { $0.createdAtEpochMs < $1.createdAtEpochMs }
+        (ids() ?? []).compactMap(load).sorted { $0.createdAtEpochMs < $1.createdAtEpochMs }
     }
     public func activeAccountId() -> String? { text(Self.keyActive).flatMap { $0.isEmpty ? nil : $0 } }
 
     @discardableResult
     public func upsert(_ credentials: AccountCredentials, makeActive: Bool = true) -> Bool {
+        // Index gerade nicht lesbar: nicht mit einer Liste ohne die übrigen Konten überschreiben.
+        guard var list = ids() else { return false }
         guard let data = try? JSONEncoder().encode(credentials), (try? backend.write(Self.key(credentials.accountId), data)) != nil else { return false }
-        var list = ids()
         if !list.contains(credentials.accountId) { list.append(credentials.accountId); saveIds(list) }
         if makeActive { try? backend.write(Self.keyActive, Data(credentials.accountId.utf8)) }
         return true
@@ -163,14 +171,14 @@ public actor KeychainAccountStore: AccountCredentialStore {
     @discardableResult
     public func setActive(_ accountId: String?) -> Bool {
         guard let accountId else { backend.delete(Self.keyActive); return true }
-        guard ids().contains(accountId), load(accountId) != nil else { return false }
+        guard (ids() ?? []).contains(accountId), load(accountId) != nil else { return false }
         return (try? backend.write(Self.keyActive, Data(accountId.utf8))) != nil
     }
 
     /// War das Konto aktiv, fällt die App in den Gast-Modus zurück.
     public func remove(_ accountId: String) {
         backend.delete(Self.key(accountId))
-        saveIds(ids().filter { $0 != accountId })
+        if let list = ids() { saveIds(list.filter { $0 != accountId }) }
         if text(Self.keyActive) == accountId { backend.delete(Self.keyActive) }
     }
 
@@ -191,9 +199,13 @@ public actor KeychainAccountStore: AccountCredentialStore {
         if case .value(let d) = backend.read(key) { return String(data: d, encoding: .utf8) }
         return nil
     }
-    private func ids() -> [String] {
-        guard case .value(let d) = backend.read(Self.keyIds), let list = try? JSONDecoder().decode([String].self, from: d) else { return [] }
-        return list
+    /// `nil`: Index vorhanden, aber nicht lesbar (Keychain gesperrt) – dann nichts schreiben. Fehlend/beschädigt = leer.
+    private func ids() -> [String]? {
+        switch backend.read(Self.keyIds) {
+        case .unreadable: return nil
+        case .missing: return []
+        case .value(let d): return (try? JSONDecoder().decode([String].self, from: d)) ?? []
+        }
     }
     private func saveIds(_ list: [String]) {
         if let d = try? JSONEncoder().encode(list) { try? backend.write(Self.keyIds, d) }

@@ -64,6 +64,14 @@ final class PlayerClientRegistryTests: XCTestCase {
         XCTAssertEqual(noUa.error, "URL nicht nutzbar (Profil x ohne User-Agent)")
     }
 
+    func testPlainHttpUrlIsRejectedWithoutRequest() async {
+        let c = tmp(); defer { try? FileManager.default.removeItem(at: c.deletingLastPathComponent()) }
+        let net = FakeTransport([ok(file(client("u1")))])
+        let s = await registry(net, cache: c, url: "http://x/p.json").reload()
+        XCTAssertEqual(s.source, "Eingebaut"); XCTAssertEqual(s.error, "URL nicht nutzbar (URL muss mit https:// beginnen)")
+        XCTAssertTrue(net.requests.isEmpty, "ohne HTTPS wird gar nicht erst geladen")
+    }
+
     func testCachedCopyUsedWithoutFetchAndMissingCacheReported() async {
         let c = tmp()
         let miss = await registry(FakeTransport([]), cache: c, url: "https://x").reload(fetchRemote: false)

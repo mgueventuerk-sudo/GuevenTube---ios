@@ -10,6 +10,8 @@ struct ChannelView: View {
     @State private var loading = false
     @State private var error: String?
     @State private var subscribed = false
+    /// Läuft gerade `open(_:)`: weitere Tipps starten die Wiedergabe nicht mehrfach.
+    @State private var opening = false
     @StateObject private var downloads = DownloadsModel()
     private let library = AppEnvironment.shared.library
 
@@ -54,6 +56,8 @@ struct ChannelView: View {
 
     /// Das Kanal-Sheet muss weg sein, bevor der Player als Vollbild erscheint; sonst verwirft SwiftUI die zweite Präsentation.
     private func open(_ v: VideoItem) async {
+        guard !opening else { return }
+        opening = true; defer { opening = false }
         let wasPlayerShown = app.showPlayer
         app.channelRoute = nil
         if !wasPlayerShown { try? await Task.sleep(nanoseconds: 400_000_000) }

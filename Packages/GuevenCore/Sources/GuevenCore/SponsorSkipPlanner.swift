@@ -44,7 +44,9 @@ public struct SponsorSkipPlanner: Sendable {
     }
 
     public mutating func update(positionMs: Int64) -> SponsorSkipAction {
-        defer { lastPositionMs = positionMs }
+        // Nach eigenem Sprung gilt das Ziel als letzte Position, sonst hielte die nächste Meldung ihn für Spulen des Nutzers.
+        var seekTarget: Int64?
+        defer { lastPositionMs = seekTarget ?? positionMs }
         guard enabled else { return hide() }
         let last = lastPositionMs
         let userSeek = last.map { positionMs < $0 || positionMs - $0 > Self.seekJumpMs } ?? false
@@ -55,7 +57,7 @@ public struct SponsorSkipPlanner: Sendable {
         if dismissed == seg.uuid { return hide() }
         switch mode(seg.category) {
         case .autoSkip:
-            if !userSeek { prompt = nil; promptHideAtMs = nil; dismissed = seg.uuid; return .seek(toMs: seg.endMs, segment: seg) }
+            if !userSeek { prompt = nil; promptHideAtMs = nil; dismissed = seg.uuid; seekTarget = seg.endMs; return .seek(toMs: seg.endMs, segment: seg) }
             return showOrKeep(seg, positionMs)
         case .manualSkip:
             return showOrKeep(seg, positionMs)

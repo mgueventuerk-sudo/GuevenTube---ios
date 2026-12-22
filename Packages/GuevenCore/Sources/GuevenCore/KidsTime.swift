@@ -38,6 +38,8 @@ public actor KidsTimeGuard {
     private let calendar: Calendar
     private let nowMs: @Sendable () -> Int64
     private var unlockedUntil: Int64 = 0
+    /// Ein Takt nach dem anderen: sonst überschreibt ein paralleler Takt zwischen `load` und `save` die Zählung.
+    private let gate = AsyncLimiter(1)
     public private(set) var block: KidsBlock?
 
     public init(usage: KidsUsageStore, profileLock: ProfileLock, calendar: Calendar = .current,
@@ -48,14 +50,19 @@ public actor KidsTimeGuard {
     /// Ein Takt: Nutzung zählen (nur während der Wiedergabe) und Sperre neu bewerten.
     @discardableResult
     public func tick(settings: KidsSettings, playing: Bool, at now: Int64? = nil) async -> KidsBlock? {
+        await gate.acquire()
         let now = now ?? nowMs()
         let today = Self.dayKey(now, calendar: calendar)
         var state = await usage.load()
         if state.day != today { state = (today, 0) }
         if settings.kidsMode && playing { state.seconds += Self.tickMs / 1000 }
         await usage.save(day: state.day, seconds: state.seconds)
+        // Zurückgestellte Uhr verlängert die Freigabe nicht: höchstens `unlockMs` ab jetzt.
+        unlockedUntil = min(unlockedUntil, now + Self.unlockMs)
         block = Self.evaluate(settings, nowMs: now, usedSeconds: state.seconds, unlockedUntil: unlockedUntil, calendar: calendar)
-        return block
+        let result = block
+        await gate.release()
+        return result
     }
 
     public func usedMinutesToday() async -> Int64 {

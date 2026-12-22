@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var pinInput = ""
     @State private var newPin = ""
     @State private var kidsMessage: String?
+    @State private var notificationsDenied = false
 
     var body: some View {
         Form {
@@ -42,8 +43,15 @@ struct SettingsView: View {
                     get: { model.settings.newVideoNotifications },
                     set: { on in
                         model.change { $0.newVideoNotifications = on }
-                        Task { if on { if await NewVideosService.requestPermission() { NewVideosService.schedule() } } else { NewVideosService.cancel() } }
+                        Task {
+                            guard on else { NewVideosService.cancel(); return }
+                            if await NewVideosService.requestPermission() { NewVideosService.schedule(); notificationsDenied = false }
+                            else { model.change { $0.newVideoNotifications = false }; notificationsDenied = true }
+                        }
                     }))
+                if notificationsDenied {
+                    Text("Mitteilungen sind für GuevenTube nicht erlaubt. In den iOS-Einstellungen unter Mitteilungen einschalten.").font(.footnote).foregroundStyle(.red)
+                }
                 Text("iOS bestimmt den Zeitpunkt der Prüfung; Meldungen können verzögert oder gar nicht kommen.").font(.footnote).foregroundStyle(.secondary)
             }
             Section {

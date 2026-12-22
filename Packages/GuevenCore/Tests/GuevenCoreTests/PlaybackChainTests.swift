@@ -218,6 +218,7 @@ final class PlaybackChainTests: XCTestCase {
     func testContentReasonsDoNotCount() {
         XCTAssertFalse(RouteHealth.isTechnicalFailure("LOGIN_REQUIRED"))
         XCTAssertFalse(RouteHealth.isTechnicalFailure("ERROR"))
+        XCTAssertFalse(RouteHealth.isTechnicalFailure("LIVE_STREAM_OFFLINE"), "Live-Stream noch nicht gestartet betrifft das Video, nicht den Weg")
         XCTAssertTrue(RouteHealth.isTechnicalFailure("UNPLAYABLE"))
         XCTAssertTrue(RouteHealth.isTechnicalFailure("NO_STREAMS"))
     }

@@ -73,7 +73,7 @@ struct RootView: View {
         .environmentObject(kids)
         .tabMiniPlayer(visible: showsMiniPlayer)
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { link.suspendForBackground(); Task { await WidgetBridge.refresh() } } else if phase == .active { link.resumeFromBackground() }
+            if phase == .background { link.suspendForBackground(); WidgetBridge.refreshInBackground() } else if phase == .active { link.resumeFromBackground() }
         }
         .task {
             // Startargument `-screenshotPlay <ID>` (nur CI-Bildschirmfotos): Video direkt öffnen.
@@ -91,7 +91,7 @@ struct RootView: View {
             }
         }
         .alert("Mit Fernseher koppeln?", isPresented: Binding(get: { pendingPair != nil }, set: { if !$0 { pendingPair = nil } })) {
-            Button("Koppeln") { if let r = pendingPair { LinkModel.shared.pair(with: r) }; pendingPair = nil }
+            Button("Koppeln") { if let r = pendingPair { LinkModel.shared.pair(with: r, requireCode: true) }; pendingPair = nil }
             Button("Abbrechen", role: .cancel) { pendingPair = nil }
         } message: { Text("„\(pendingPair?.name ?? "")“ (\(pendingPair?.host ?? "")) als Fernbedienung verbinden.") }
         .overlay { if let b = kids.block, !app.showPlayer { KidsBlockView(reason: b.reason).environmentObject(kids) } }

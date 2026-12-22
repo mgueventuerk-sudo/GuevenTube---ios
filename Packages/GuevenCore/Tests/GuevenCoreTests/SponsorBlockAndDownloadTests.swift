@@ -72,6 +72,14 @@ final class SponsorBlockClientTests: XCTestCase {
         XCTAssertEqual(result[0].startMs, 10_000); XCTAssertEqual(result[0].endMs, 20_250)
     }
 
+    func testOddForeignEntryOrSegmentDoesNotDiscardOwnSegments() async throws {
+        // Früher: strenges Dekodieren der ganzen Antwort – ein ungewöhnlicher fremder Eintrag verwarf alle Segmente.
+        let json = #"[{"videoID":42,"segments":"kaputt"},{"videoID":"\#(id)","segments":[{"category":"sponsor","segment":"x","UUID":"bad"},{"category":"sponsor","segment":[10,20],"UUID":"a"}]}]"#
+        let (client, _) = make([ok(json)])
+        let result = try await client.segments(id, categories: all)
+        XCTAssertEqual(result.map(\.uuid), ["a"])
+    }
+
     func testCategoryFilterAppliedLocallyAndEmptySetSkipsNetwork() async throws {
         let (client, t) = make([ok(body(#"[{"category":"intro","segment":[1,2],"UUID":"i"},{"category":"sponsor","segment":[3,4],"UUID":"s"}]"#))])
         let v0 = try await client.segments(id, categories: []).isEmpty

@@ -126,6 +126,8 @@ public struct LinkClient: Sendable {
                                                       pk: LinkB64.encode(eph.publicKey), nonce: LinkB64.encode(Data(clientNonce))))
         let server = try await readServerHello(transport, mode: LinkMessage.modeResume, clientPk: clientPk, binding: clientNonce)
         guard let stored = tv.identity.flatMap(LinkB64.decode), LinkMath.constantTimeEquals([UInt8](stored), server.identityBytes) else { throw LinkRejectedError(reason: "identity") }
+        // Antwortet unter der Adresse ein anderer gekoppelter Fernseher (gleiche Identität, andere ID), nicht verbinden.
+        guard server.tvId == tv.id else { throw LinkRejectedError(reason: "tvId") }
         guard let linkKey = LinkB64.decode(tv.linkKey) else { throw LinkError("Kopplungsschlüssel unlesbar") }
         let transcript = LinkMath.sessionTranscript(mode: LinkMessage.modeResume, clientPk: clientPk, serverPk: server.pkBytes, clientNonce: clientNonce, serverNonce: server.nonce)
         let shared = [UInt8](try crypto.ecdh(privateKey: eph.privateKey, peerPublicKey: Data(server.pkBytes)))

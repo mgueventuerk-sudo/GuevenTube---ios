@@ -2,6 +2,7 @@
 import Foundation
 import AVFoundation
 import UIKit
+import os
 import GuevenCore
 
 /// Führt Downloads mit einer Hintergrund-`URLSession` aus (`DownloadScheduling`). Bild und Ton werden getrennt geladen und
@@ -25,6 +26,9 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
     private var roleTotals: [Int64: [String: Int64]] = [:]
     private var finalizing: Set<Int64> = []
     private var lastTick: [Int64: (at: Date, bytes: Int64)] = [:]
+    /// „id|Rolle“, für die der Server den Bereich ignoriert und die ganze Datei geliefert hat (200 statt 206).
+    private var fullResponses: Set<String> = []
+    private static let log = Logger(subsystem: "GuevenTube", category: "downloads")
     private lazy var session: URLSession = {
         let c = URLSessionConfiguration.background(withIdentifier: Self.sessionId)
         c.isDiscretionary = false
@@ -62,7 +66,8 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
     func schedule(downloadId: Int64) async {
         guard let record = await store.get(downloadId) else { return }
         // Nach App-Neustart laufen Hintergrund-Übertragungen weiter: nicht doppelt starten (`resumePending`).
-        if await session.allTasks.contains(where: { info($0)?.id == downloadId }) { return }
+        // Gerade abgebrochene Übertragungen (`.canceling`) zählen nicht, sonst startet „Wiederholen“ nichts.
+        if await session.allTasks.contains(where: { info($0)?.id == downloadId && $0.state != .canceling }) { return }
         // Alle Teile waren schon fertig (App beendet oder Zusammenfügen im Hintergrund unterbrochen): nur noch zusammenfügen.
         if record.status != .done {
             if record.status != .running { await store.setStatus(downloadId, .running, now: Self.now()) }
@@ -76,7 +81,10 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
             guard let formats = DownloadPlanner.resolveFormats(playback, record) else {
                 await store.setFailed(downloadId, message: "Kein passendes Format gefunden", now: Self.now()); return
             }
-            lock.withLock { written[downloadId] = [:]; roleTotals[downloadId] = [:]; lastTick[downloadId] = nil }
+            lock.withLock {
+                written[downloadId] = [:]; roleTotals[downloadId] = [:]; lastTick[downloadId] = nil
+                fullResponses = fullResponses.filter { !$0.hasPrefix("\(downloadId)|") }
+            }
             try? fm.removeItem(at: staging(downloadId)) // Reste eines früheren Versuchs nicht mit neuen Teilen mischen
             if let v = formats.videoFormat { try start(v, role: "video", id: downloadId, ua: playback.userAgent) }
             try start(formats.audioFormat, role: "audio", id: downloadId, ua: playback.userAgent)
@@ -90,7 +98,10 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
     /// Auftrag wurde gelöscht: Übertragungen stoppen, Zwischendateien und Zähler entfernen (sonst lädt iOS im Hintergrund weiter).
     func cancel(downloadId id: Int64) async {
         for task in await session.allTasks where info(task)?.id == id { task.cancel() }
-        lock.withLock { written[id] = nil; roleTotals[id] = nil; lastTick[id] = nil }
+        lock.withLock {
+            written[id] = nil; roleTotals[id] = nil; lastTick[id] = nil
+            fullResponses = fullResponses.filter { !$0.hasPrefix("\(id)|") }
+        }
         try? fm.removeItem(at: staging(id))
     }
 
@@ -169,7 +180,10 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
         }
         guard speed >= 0 else { return }
         let percent = total > 0 ? Int(min(done * 100 / total, 100)) : 0
-        Task { await store.setProgress(t.id, percent: min(percent, DownloadPlanner.remuxStart - 1), downloadedBytes: done,
+        // Aufgaben laufen ungeordnet: Ein später Fortschritt darf „Fertig“, „Fehlgeschlagen“ oder das Zusammenfügen nicht überschreiben.
+        Task {
+            guard let r = await store.get(t.id), r.status == .running, r.progressPercent < DownloadPlanner.remuxStart else { return }
+            await store.setProgress(t.id, percent: min(percent, DownloadPlanner.remuxStart - 1), downloadedBytes: done,
                                        totalBytes: total > 0 ? total : nil, bytesPerSecond: speed, stage: "Wird geladen", now: Self.now()) }
     }
 
@@ -183,6 +197,17 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
         let dir = staging(t.id)
         let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 200
         let full = dir.appendingPathComponent("\(t.role).\(t.ext)")
+        if t.total > 0, status == 200 {
+            // Server ignoriert den Bereich: Jedes Stück liefert die ganze Datei. Nur die erste übernehmen, die übrigen Stücke stoppen.
+            let first = lock.withLock { fullResponses.insert("\(t.id)|\(t.role)").inserted }
+            guard first else { return }
+            let mine = downloadTask.taskIdentifier
+            session.getAllTasks { tasks in
+                for task in tasks where task.taskIdentifier != mine {
+                    if let o = self.info(task), o.id == t.id, o.role == t.role, o.total > 0 { task.cancel() }
+                }
+            }
+        }
         do {
             if t.total == 0 || status == 200 {
                 // Ganze Datei: kein Stückabruf geplant, oder der Server hat den Bereich ignoriert (200 statt 206) und alles geliefert.
@@ -319,7 +344,11 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
         guard UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(url.path) else { return }
         UISaveVideoAtPathToSavedPhotosAlbum(url.path, self, #selector(photosSaveFinished(_:didFinishSavingWithError:contextInfo:)), nil)
     }
-    @objc private func photosSaveFinished(_ path: String, didFinishSavingWithError error: Error?, contextInfo: UnsafeRawPointer?) {}
+    @objc private func photosSaveFinished(_ path: String, didFinishSavingWithError error: Error?, contextInfo: UnsafeRawPointer?) {
+        if let error {
+            Self.log.error("Fotos-Sicherung fehlgeschlagen (\(path, privacy: .private)): \(error.localizedDescription, privacy: .public)")
+        }
+    }
 
     private func uniqueURL(_ url: URL) -> URL {
         var candidate = url, n = 1

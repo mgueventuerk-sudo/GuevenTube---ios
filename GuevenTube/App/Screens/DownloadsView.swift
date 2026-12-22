@@ -5,6 +5,7 @@ struct DownloadsView: View {
     @StateObject private var model = DownloadsModel()
     /// `nil`: alle (Konto); sonst nur Video oder nur Ton (Mediathek).
     let kind: DownloadKind?
+    @State private var deleting: DownloadRecord?
     init(kind: DownloadKind? = nil) { self.kind = kind }
     private var records: [DownloadRecord] { model.records.filter { kind == nil || $0.kind == kind } }
 
@@ -18,12 +19,16 @@ struct DownloadsView: View {
                     if r.status == .running { ProgressView(value: Double(max(r.progressPercent, 0)), total: 100) }
                 }
                 .swipeActions {
-                    Button("Löschen", role: .destructive) { model.delete(r) }
+                    Button("Löschen") { deleting = r }.tint(.red)
                     if r.status == .failed { Button("Wiederholen") { model.retry(r) }.tint(.blue) }
                 }
             }
         }
         .navigationTitle("Downloads")
+        .confirmationDialog("Download löschen?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible, presenting: deleting) { r in
+            Button("„\(r.title)“ löschen", role: .destructive) { model.delete(r) }
+        }
         .onAppear { model.start() }
         .onDisappear { model.stop() }
     }

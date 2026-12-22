@@ -107,21 +107,78 @@ final class InnerTubeServiceTests: XCTestCase {
         do { _ = try await failing.search(query: "x"); XCTFail() } catch let e as InnerTubeError { XCTAssertEqual(e.statusCode, 500) }
     }
 
-    func testRetryAfterIsCapped() async throws {
+    func testRetryAfterAboveCapIsNotRetried() async throws {
+        // Früher: auf 8 s gekürzt und dreimal wiederholt – ein Anfragesturm gegen die Sperre.
         let sleeps = SleepLog()
-        let (service, _) = make([code(429, retryAfter: 999), ok("{}")], sleeps: sleeps)
-        _ = try await service.search(query: "x")
-        XCTAssertEqual(sleeps.all, [8_000])
+        let (service, transport) = make([code(429, retryAfter: 999), ok("{}")], sleeps: sleeps)
+        do { _ = try await service.search(query: "x"); XCTFail() } catch let e as InnerTubeError { XCTAssertEqual(e.statusCode, 429) }
+        XCTAssertEqual(sleeps.all, [])
+        XCTAssertEqual(transport.requests.count, 2, "1 Konfiguration + 1 Versuch")
     }
 
     func testExtremeOrNegativeRetryAfterIsHarmless() async throws {
         // Früher: Int64.max * 1000 lief über (Absturz), ein negativer Wert ergab eine negative Wartezeit.
-        for value: Int64 in [Int64.max, -5] {
-            let sleeps = SleepLog()
-            let (service, _) = make([code(429, retryAfter: value), ok("{}")], sleeps: sleeps)
-            _ = try await service.search(query: "x")
-            XCTAssertEqual(sleeps.all, [value > 0 ? 8_000 : 0])
+        let sleeps = SleepLog()
+        let (service, _) = make([code(429, retryAfter: -5), ok("{}")], sleeps: sleeps)
+        _ = try await service.search(query: "x")
+        XCTAssertEqual(sleeps.all, [0])
+        let (huge, _) = make([code(429, retryAfter: Int64.max), ok("{}")], sleeps: SleepLog())
+        do { _ = try await huge.search(query: "x"); XCTFail() } catch let e as InnerTubeError { XCTAssertEqual(e.statusCode, 429) }
+    }
+
+    func testActionIsNotRetriedOnServerOrNetworkError() async throws {
+        let sleeps = SleepLog()
+        let (service, transport) = make([code(503), ok("{}")], sleeps: sleeps)
+        do { _ = try await service.action("browse/edit_playlist", payload: []); XCTFail() } catch let e as InnerTubeError { XCTAssertEqual(e.statusCode, 503) }
+        XCTAssertEqual(transport.requests.count, 2, "1 Konfiguration + 1 Versuch, keine Wiederholung")
+        let (failing, t2) = make([.failure, ok("{}")], sleeps: sleeps)
+        do { _ = try await failing.action("browse/edit_playlist", payload: []); XCTFail() } catch is FakeTransport.Failure {}
+        XCTAssertEqual(t2.requests.count, 2)
+        XCTAssertEqual(sleeps.all, [])
+    }
+
+    func testParallelColdStartsShareOneConfigFetch() async {
+        final class Slow: HTTPTransport, @unchecked Sendable {
+            private let lock = NSLock(); private(set) var count = 0
+            func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+                lock.withLock { count += 1 }
+                try await Task.sleep(nanoseconds: 50_000_000)
+                return HTTPResponse(code: 200)
+            }
         }
+        let slow = Slow()
+        let provider = InnerTubeConfigProvider(transport: slow)
+        async let a = provider.config()
+        async let b = provider.config()
+        async let c = provider.config()
+        let results = await [a, b, c]
+        XCTAssertEqual(slow.count, 1)
+        XCTAssertEqual(Set(results.map(\.tvClientVersion)).count, 1)
+    }
+
+    func testResponseFromBeforeResetDoesNotRestoreVisitorData() async throws {
+        final class Resetting: HTTPTransport, @unchecked Sendable {
+            var service: InnerTubeService?
+            private(set) var visitorHeader: String?
+            func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+                guard request.method == "POST" else { return HTTPResponse(code: 200) }
+                visitorHeader = request.headers["X-Goog-Visitor-Id"]
+                // „Erneut versuchen" während die Anfrage unterwegs ist.
+                try await service?.resetVisitorData()
+                return HTTPResponse(code: 200, body: Data(#"{"responseContext":{"visitorData":"ALT"}}"#.utf8))
+            }
+        }
+        let transport = Resetting()
+        let secrets = FakeSecrets()
+        secrets.store[InnerTubeService.secretVisitorData] = "VD0"
+        let service = InnerTubeService(transport: transport, config: InnerTubeConfigProvider(transport: transport), auth: FakeAuth(), secrets: secrets,
+                                       sleepMs: { _ in }, locale: { ("de", "DE") })
+        transport.service = service
+        _ = try await service.browse(browseId: "FEsubscriptions")
+        XCTAssertEqual(transport.visitorHeader, "VD0")
+        let vd = await service.currentVisitorData()
+        XCTAssertNil(vd)
+        XCTAssertNil(secrets.store[InnerTubeService.secretVisitorData])
     }
 
     func test401RefreshesTokenOnceAndRetries() async throws {

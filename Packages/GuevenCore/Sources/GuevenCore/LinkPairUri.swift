@@ -49,7 +49,8 @@ public enum LinkPairUri {
         guard parts.count == 4 else { return nil }
         var out: [Int] = []
         for p in parts {
-            guard (1...3).contains(p.count), p.allSatisfy({ $0 >= "0" && $0 <= "9" }), let n = Int(p), n <= 255 else { return nil }
+            // Führende Null („010“) lehnen: `getaddrinfo` kann sie oktal lesen (010 = 8) und so die Heimnetz-Prüfung umgehen.
+            guard (1...3).contains(p.count), p.allSatisfy({ $0 >= "0" && $0 <= "9" }), p.count == 1 || p.first != "0", let n = Int(p), n <= 255 else { return nil }
             out.append(n)
         }
         return out

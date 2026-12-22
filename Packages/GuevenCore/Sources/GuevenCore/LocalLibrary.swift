@@ -83,19 +83,33 @@ public actor LocalLibrary {
         var subscriptions: [LocalSubscription] = []
         var searches: [SearchHistoryEntry] = []
         var nextPlaylistId: Int64 = 1
+
+        init() {}
+        /// Fehlende Felder bekommen ihren Standardwert: ein später ergänztes Feld macht ältere Dateien nicht unlesbar.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            progress = try c.decodeIfPresent([WatchProgressEntry].self, forKey: .progress) ?? []
+            playlists = try c.decodeIfPresent([LocalPlaylist].self, forKey: .playlists) ?? []
+            items = try c.decodeIfPresent([LocalPlaylistItem].self, forKey: .items) ?? []
+            subscriptions = try c.decodeIfPresent([LocalSubscription].self, forKey: .subscriptions) ?? []
+            searches = try c.decodeIfPresent([SearchHistoryEntry].self, forKey: .searches) ?? []
+            nextPlaylistId = try c.decodeIfPresent(Int64.self, forKey: .nextPlaylistId) ?? 1
+        }
     }
 
     private let file: URL?
     private let nowMs: @Sendable () -> Int64
     private var data: Snapshot
     private var savesSincePrune = 0
+    /// Datei vorhanden, aber nicht lesbar: vor dem ersten Überschreiben als `<name>.corrupt` beiseitelegen.
+    private var keepCorruptFile = false
     private var listeners: [UUID: AsyncStream<Void>.Continuation] = [:]
 
     /// [file] = `nil` hält alles nur im Speicher (Tests, Vorschau).
     public init(file: URL? = nil, nowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
         self.file = file; self.nowMs = nowMs
         if let file, let raw = try? Data(contentsOf: file), let decoded = try? JSONDecoder().decode(Snapshot.self, from: raw) { data = decoded }
-        else { data = Snapshot() }
+        else { data = Snapshot(); keepCorruptFile = file.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
     }
 
     /// Meldet jede Änderung (Oberflächen laden dann neu).
@@ -112,10 +126,22 @@ public actor LocalLibrary {
         if let file {
             do {
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if keepCorruptFile {
+                    try Self.moveAside(file)
+                    keepCorruptFile = false
+                }
                 try JSONEncoder().encode(data).write(to: file, options: .atomic)
             } catch { /* nicht speicherbar: Zustand bleibt im Speicher, nächste Änderung versucht es erneut */ }
         }
         listeners.values.forEach { $0.yield() }
+    }
+
+    /// Legt die unlesbare Datei als `<name>.corrupt` ab (nur eine Kopie, eine ältere wird ersetzt).
+    static func moveAside(_ file: URL) throws {
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        let backup = file.appendingPathExtension("corrupt")
+        try? FileManager.default.removeItem(at: backup)
+        try FileManager.default.moveItem(at: file, to: backup)
     }
 
     // MARK: Fortschritt

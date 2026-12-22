@@ -50,7 +50,8 @@ public protocol PreferredRouteStore: Sendable {
 public final class RouteHealth: @unchecked Sendable {
     public static let failureThreshold = 3
     public static let coolDownMs: Int64 = 10 * 60 * 1000
-    private static let contentStatuses: Set<String> = ["LOGIN_REQUIRED", "AGE_CHECK_REQUIRED", "CONTENT_CHECK_REQUIRED", "ERROR"]
+    /// `UNPLAYABLE` bleibt technisch: oft wegabhängig („Die Seite muss neu geladen werden", Einbetten gesperrt).
+    private static let contentStatuses: Set<String> = ["LOGIN_REQUIRED", "AGE_CHECK_REQUIRED", "CONTENT_CHECK_REQUIRED", "ERROR", "LIVE_STREAM_OFFLINE"]
 
     /// Diese Status betreffen das Video, nicht den Abspielweg.
     public static func isTechnicalFailure(_ status: String) -> Bool { !contentStatuses.contains(status) }

@@ -17,6 +17,8 @@ final class TvDiscovery {
     private var browser: NWBrowser?
     private let queue = DispatchQueue(label: "de.gueventube.link.browser")
     var onChange: (@Sendable ([DiscoveredTv]) -> Void)?
+    /// iOS verweigert den Zugriff aufs lokale Netzwerk (Einstellungen › Datenschutz › Lokales Netzwerk).
+    var onLocalNetworkDenied: (@Sendable () -> Void)?
 
     func start() {
         guard browser == nil else { return }
@@ -30,8 +32,15 @@ final class TvDiscovery {
             }
             self?.onChange?(found)
         }
-        b.stateUpdateHandler = { [weak self] state in
-            if case .failed = state { self?.stop() }
+        b.stateUpdateHandler = { [weak self, weak b] state in
+            switch state {
+            // `browser` gehört dem Haupt-Thread: dort stoppen, und nur, wenn noch dieselbe Suche läuft.
+            case .failed: DispatchQueue.main.async { if let b, self?.browser === b { self?.stop() } }
+            // -65570 = kDNSServiceErr_PolicyDenied: Zugriff aufs lokale Netzwerk nicht erlaubt.
+            case .waiting(let error):
+                if case .dns(let code) = error, code == -65570 { DispatchQueue.main.async { self?.onLocalNetworkDenied?() } }
+            default: break
+            }
         }
         b.start(queue: queue)
         browser = b

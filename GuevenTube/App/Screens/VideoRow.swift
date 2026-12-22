@@ -14,7 +14,6 @@ struct VideoRow: View {
     /// Standard: sofort abspielen. Der Kanal ersetzt das (Sheet erst schließen).
     var onPlay: (() -> Void)?
     @State private var branding: Branding = .original
-    @StateObject private var downloads = DownloadsModel()
 
     var body: some View {
         Group {
@@ -24,7 +23,6 @@ struct VideoRow: View {
             }
         }
         .contextMenu { actions }
-        .downloadNotice(downloads)
         .task(id: item.videoId) {
             // Nur mit eingeschaltetem DeArrow (Video-IDs gehen dann an den DeArrow-Dienst); Fehler → Original.
             guard await AppEnvironment.shared.settings.current().deArrowEnabled, !item.isShort else { branding = .original; return }
@@ -40,7 +38,7 @@ struct VideoRow: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button(action: play) { VideoThumbnail(url: thumbnailUrl, item: item, corner: GT.Metric.cornerCard) }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).accessibilityLabel(title)
             HStack(alignment: .top, spacing: 4) {
                 Button(action: play) { texts(titleFont: .subheadline.weight(.semibold)) }.buttonStyle(.plain)
                 moreMenu
@@ -52,7 +50,7 @@ struct VideoRow: View {
 
     private var compact: some View {
         HStack(alignment: .top, spacing: 12) {
-            Button(action: play) { VideoThumbnail(url: thumbnailUrl, item: item).frame(width: 140) }.buttonStyle(.plain)
+            Button(action: play) { VideoThumbnail(url: thumbnailUrl, item: item).frame(width: 140) }.buttonStyle(.plain).accessibilityLabel(title)
             Button(action: play) { texts(titleFont: .subheadline) }.buttonStyle(.plain)
             moreMenu
         }
@@ -84,7 +82,8 @@ struct VideoRow: View {
         }
         Button("Später ansehen", systemImage: "clock") { Task { await AppEnvironment.shared.library.addToWatchLater(item) } }
         if let url = ShareURL.video(item.videoId) { ShareLink(item: url) { Label("Link teilen", systemImage: "square.and.arrow.up") } }
-        DownloadQualityMenu { downloads.enqueue(item, quality: $0) }
+        // Kein eigenes `DownloadsModel` je Zeile: erst beim Antippen eins anlegen (es lebt, bis sein Einreihen-Task fertig ist).
+        DownloadQualityMenu { DownloadsModel().enqueue(item, quality: $0) }
         if let id = item.channelId, let name = item.channelName {
             Button("Kanal „\(name)“ öffnen", systemImage: "person.crop.circle") { app.channelRoute = ChannelRef(channelId: id, name: name) }
         }

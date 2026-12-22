@@ -79,6 +79,8 @@ public actor PlayerClientRegistry: ClientProfileProviding {
 
     private func download(_ url: String) async throws -> Data {
         guard let u = URL(string: url) else { throw SolverError("Ungültige URL") }
+        // Wie beim signierten Paket: Profile bestimmen, wohin die App spricht – nur über HTTPS laden.
+        guard u.scheme?.lowercased() == "https" else { throw SolverError("URL muss mit https:// beginnen") }
         let r = try await transport.send(HTTPRequest(url: u))
         guard r.isSuccessful else { throw SolverError("HTTP \(r.code)") }
         return r.body

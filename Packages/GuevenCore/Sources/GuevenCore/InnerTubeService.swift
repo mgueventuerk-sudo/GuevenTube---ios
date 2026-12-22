@@ -43,6 +43,8 @@ public actor InnerTubeConfigProvider {
     private let transport: HTTPTransport
     private let nowMs: @Sendable () -> Int64
     private var cached: InnerTubeRuntimeConfig?
+    /// Laufender Abruf: Parallele Kaltstarts teilen ihn (Actor-Reentrancy), statt youtube.com/tv mehrfach zu laden.
+    private var inFlight: Task<InnerTubeRuntimeConfig, Never>?
 
     public init(transport: HTTPTransport, nowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
         self.transport = transport
@@ -51,7 +53,11 @@ public actor InnerTubeConfigProvider {
 
     public func config() async -> InnerTubeRuntimeConfig {
         if let c = cached, isFresh(c) { return c }
-        let fresh = await fetch()
+        if let running = inFlight { return await running.value }
+        let task = Task { await self.fetch() }
+        inFlight = task
+        let fresh = await task.value
+        inFlight = nil
         cached = fresh
         return fresh
     }
@@ -123,6 +129,8 @@ public actor InnerTubeService {
 
     private var visitorData: String?
     private var visitorDataLoaded = false
+    /// Zählt `resetVisitorData`: Antworten auf Anfragen einer älteren Generation dürfen die visitorData nicht zurückschreiben.
+    private var visitorGeneration = 0
 
     public init(transport: HTTPTransport, config: InnerTubeConfigProvider, auth: AuthTokenProviding, secrets: SecretStoring,
                 sleepMs: @escaping @Sendable (Int64) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0) * 1_000_000) },
@@ -157,9 +165,10 @@ public actor InnerTubeService {
         return try await post("search", .web, payload: payload)
     }
 
-    /// Kontogebundene Aktion (Playlists) mit dem TV-Client und OAuth.
+    /// Kontogebundene Aktion (Playlists) mit dem TV-Client und OAuth. Nicht idempotent: keine automatische Wiederholung
+    /// bei Netzfehler oder 5xx, sonst würde eine Änderung ggf. doppelt ausgeführt.
     public func action(_ endpoint: String, payload: [(String, JSON)]) async throws -> JSON {
-        try await post(endpoint, .tvhtml5, payload: payload)
+        try await post(endpoint, .tvhtml5, retry: false, payload: payload)
     }
 
     public func next(videoId: String) async throws -> JSON {
@@ -186,6 +195,7 @@ public actor InnerTubeService {
 
     /// Verwirft die gespeicherte `visitorData` (z. B. bei „Erneut versuchen" nach Sperren).
     public func resetVisitorData() async throws {
+        visitorGeneration += 1
         visitorData = nil
         visitorDataLoaded = true
         try await secrets.removeSecret(Self.secretVisitorData)
@@ -231,15 +241,19 @@ public actor InnerTubeService {
 
     // MARK: Anfrage-Ausführung
 
-    private func post(_ endpoint: String, _ client: InnerTubeClient, explicitAccessToken: String? = nil, payload: [(String, JSON)]) async throws -> JSON {
+    private func post(_ endpoint: String, _ client: InnerTubeClient, explicitAccessToken: String? = nil, retry: Bool = true,
+                      payload: [(String, JSON)]) async throws -> JSON {
         _ = await config.config()
         let rc = RequestClient.of(client, version: await config.clientVersion(client))
-        return try await post(endpoint, rc, useAccount: client.supportsOAuth, explicitAccessToken: explicitAccessToken, payload: payload)
+        return try await post(endpoint, rc, useAccount: client.supportsOAuth, explicitAccessToken: explicitAccessToken, retry: retry, payload: payload)
     }
 
     private func post(_ endpoint: String, _ client: RequestClient, useAccount: Bool, explicitAccessToken: String? = nil,
-                      keepVisitorData: Bool = false, payload: [(String, JSON)]) async throws -> JSON {
+                      keepVisitorData: Bool = false, retry: Bool = true, payload: [(String, JSON)]) async throws -> JSON {
         await ensureVisitorDataLoaded()
+        // Stand beim Bauen des Bodys: Header und Body tragen dieselbe visitorData, auch wenn sie sich bis zum Senden ändert.
+        let sentVisitorData = visitorData
+        let generation = visitorGeneration
         var urlQuery = ""
         if client.clientName == "WEB_REMIX", case .string(let token)? = payload.first(where: { $0.0 == "continuation" })?.1, !token.isEmpty,
            let enc = token.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlQueryAllowed.union(CharacterSet(charactersIn: "%")).subtracting(CharacterSet(charactersIn: "&#"))) {
@@ -247,43 +261,49 @@ public actor InnerTubeService {
             urlQuery = "&ctoken=\(enc)&continuation=\(enc)&type=next"
         }
         let (hl, gl) = locale()
-        let body = buildRequestBody(client: client, visitorData: visitorData, hl: hl, gl: gl, lockedSafetyMode: lockedSafetyMode(), payload: payload)
+        let body = buildRequestBody(client: client, visitorData: sentVisitorData, hl: hl, gl: gl, lockedSafetyMode: lockedSafetyMode(), payload: payload)
         let bodyData = Data(body.serialized().utf8)
         let accountToken = (explicitAccessToken == nil && useAccount) ? await auth.activeToken() : nil
         let accessToken = explicitAccessToken ?? accountToken?.accessToken
-        var response = try await executeWithBackoff(endpoint, client, bodyData, accessToken, urlQuery: urlQuery)
+        var response = try await executeWithBackoff(endpoint, client, bodyData, accessToken, visitorData: sentVisitorData, urlQuery: urlQuery, retry: retry)
         if response.code == 401, let accountToken {
             // Nur dasselbe Konto erneuern.
             let refreshed = await auth.forceRefresh(accessToken: accountToken.accessToken, accountId: accountToken.accountId)
-            response = try await executeWithBackoff(endpoint, client, bodyData, refreshed, urlQuery: urlQuery)
+            response = try await executeWithBackoff(endpoint, client, bodyData, refreshed, visitorData: sentVisitorData, urlQuery: urlQuery, retry: retry)
         }
-        return try await handleResponse(endpoint, response, keepVisitorData: keepVisitorData)
+        // Inzwischen zurückgesetzt: die Antwort gehört zur alten Besucher-Kennung und darf sie nicht zurückbringen.
+        return try await handleResponse(endpoint, response, keepVisitorData: keepVisitorData || generation != visitorGeneration)
     }
 
     /// Wiederholt bei HTTP 429 und 5xx mit exponentiellem Backoff (1 s, 2 s, 4 s) bzw. dem gesendeten
-    /// `Retry-After` (gedeckelt). Netzwerkfehler werden ebenso wiederholt.
-    private func executeWithBackoff(_ endpoint: String, _ client: RequestClient, _ body: Data, _ accessToken: String?, urlQuery: String = "") async throws -> HTTPResponse {
+    /// `Retry-After`. Netzwerkfehler werden ebenso wiederholt. Verlangt `Retry-After` länger als `maxBackoffMs`, wird nicht
+    /// wiederholt (sonst Anfragesturm gegen die Sperre). Ohne [retry] genau ein Versuch.
+    private func executeWithBackoff(_ endpoint: String, _ client: RequestClient, _ body: Data, _ accessToken: String?, visitorData: String?,
+                                    urlQuery: String = "", retry: Bool = true) async throws -> HTTPResponse {
+        let maxRetries = retry ? Self.maxRetries : 0
         var attempt = 0
         while true {
             var response: HTTPResponse?
             do {
-                response = try await execute(endpoint, client, body, accessToken, urlQuery: urlQuery)
+                response = try await execute(endpoint, client, body, accessToken, visitorData: visitorData, urlQuery: urlQuery)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 // Abgebrochene Aufgabe (z. B. Ansicht geschlossen): URLSession meldet das als Netzwerkfehler; nicht wiederholen.
                 if Task.isCancelled { throw CancellationError() }
-                if attempt >= Self.maxRetries { throw error }
+                if attempt >= maxRetries { throw error }
             }
             let retryable = response == nil || response!.code == 429 || (500...599).contains(response!.code)
-            if !retryable || attempt >= Self.maxRetries { return response! }
+            if !retryable || attempt >= maxRetries { return response! }
+            if let seconds = response?.retryAfterSeconds, seconds > Self.maxBackoffMs / 1000 { return response! }
             let backoff = response?.retryAfterSeconds.map { min(min(max($0, 0), 3_600) * 1000, Self.maxBackoffMs) } ?? (Self.baseBackoffMs << Int64(attempt))
             try await sleepMs(backoff)
             attempt += 1
         }
     }
 
-    private func execute(_ endpoint: String, _ client: RequestClient, _ body: Data, _ accessToken: String?, urlQuery: String = "") async throws -> HTTPResponse {
+    private func execute(_ endpoint: String, _ client: RequestClient, _ body: Data, _ accessToken: String?, visitorData: String?,
+                         urlQuery: String = "") async throws -> HTTPResponse {
         var headers = [
             "User-Agent": client.userAgent, "Origin": client.origin, "Referer": client.referer,
             "X-YouTube-Client-Name": String(client.clientNameId), "X-YouTube-Client-Version": client.clientVersion,
@@ -306,7 +326,10 @@ public actor InnerTubeService {
 
     private func ensureVisitorDataLoaded() async {
         if visitorDataLoaded { return }
-        visitorData = await secrets.secret(Self.secretVisitorData)
+        let stored = await secrets.secret(Self.secretVisitorData)
+        // Während des Lesens zurückgesetzt (oder schon geladen): nicht mit dem alten Wert überschreiben.
+        if visitorDataLoaded { return }
+        visitorData = stored
         visitorDataLoaded = true
     }
 

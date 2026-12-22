@@ -149,6 +149,8 @@ public actor StreamResolver {
     static let cacheSize = 16
     static let noScriptMark = "ohne Player-Skript"
     static let defaultExpirySeconds: Int64 = 6 * 60 * 60
+    /// Gedrosselte Notlösung (n-Parameter ungelöst) nur so lange merken: der nächste Start sucht erneut einen vollwertigen Weg.
+    static let degradedCacheMs: Int64 = 60_000
 
     private let endpoint: PlayerEndpoint
     private let registry: ClientProfileProviding
@@ -303,17 +305,7 @@ public actor StreamResolver {
     private func resolveFresh(_ videoId: String) async throws -> ResolvedPlayback {
         let deadline = nowMs() + totalTimeoutMs()
         let kinds = KindSet()
-        let visitor = await endpoint.currentVisitorData()
-        var tokens: PoTokens?
-        if autoPoToken && poTokenDemand {
-            // YouTube hat schon einmal eine Bot-Prüfung verlangt: gleich mit Video-Token.
-            tokens = await poTokens.tokens(videoId: videoId, visitorData: visitor, generate: true)
-        } else if autoPoToken && alwaysPoToken {
-            // Wie Android: Video-Token nur bei Bedarf. Der Streaming-Token ist zwischengespeichert, kostet also meist nichts.
-            tokens = await poTokens.streamingTokens(visitorData: visitor)
-        } else {
-            tokens = await poTokens.tokens(videoId: videoId, visitorData: visitor, generate: false)
-        }
+        var tokens = await initialTokens(videoId, visitor: await endpoint.currentVisitorData())
         let resolved: ResolvedPlayback
         do {
             resolved = try await resolveRoutes(videoId, tokens: tokens, timeoutMs: max(deadline - nowMs(), timings.minRetryMs), kinds: kinds)
@@ -323,10 +315,11 @@ public actor StreamResolver {
             // und mit frischer Besucher-Kennung wiederholen.
             if kinds.contains(.botCheck), await endpoint.currentVisitorData() != nil {
                 try? await endpoint.resetVisitorData()
+                // Der Streaming-Token gehört zur alten visitorData (`pot` passte nicht mehr → 403): neu holen.
+                tokens = await initialTokens(videoId, visitor: await endpoint.currentVisitorData())
                 let left = deadline - nowMs()
                 if left >= timings.minRetryMs, let again = try? await resolveRoutes(videoId, tokens: tokens, timeoutMs: left, kinds: kinds) {
-                    cache.put(videoId, again)
-                    if !again.summary.contains(Self.noScriptMark) { warm = true }
+                    remember(videoId, again)
                     return again
                 }
             }
@@ -350,10 +343,33 @@ public actor StreamResolver {
                 throw PlaybackUnavailableError(status: first.status, message: first.message, attempts: first.attempts, kinds: kinds.all)
             }
         }
+        remember(videoId, resolved)
+        return resolved
+    }
+
+    /// Tokens für den ersten Durchlauf zur aktuellen [visitor]-Kennung.
+    private func initialTokens(_ videoId: String, visitor: String?) async -> PoTokens? {
+        if autoPoToken && poTokenDemand {
+            // YouTube hat schon einmal eine Bot-Prüfung verlangt: gleich mit Video-Token.
+            return await poTokens.tokens(videoId: videoId, visitorData: visitor, generate: true)
+        } else if autoPoToken && alwaysPoToken {
+            // Wie Android: Video-Token nur bei Bedarf. Der Streaming-Token ist zwischengespeichert, kostet also meist nichts.
+            return await poTokens.streamingTokens(visitorData: visitor)
+        }
+        return await poTokens.tokens(videoId: videoId, visitorData: visitor, generate: false)
+    }
+
+    private func remember(_ videoId: String, _ resolved: ResolvedPlayback) {
+        guard !resolved.throttlingUnsolved else {
+            // Gedrosselt: nur kurz merken und nicht als „warm" werten (Skript/Solver haben gerade nicht funktioniert).
+            var brief = resolved
+            brief.expiresAtMs = min(resolved.expiresAtMs, nowMs() + Self.degradedCacheMs + ResolvedPlayback.expirySafetyMs)
+            cache.put(videoId, brief)
+            return
+        }
         cache.put(videoId, resolved)
         // „Warm" erst, wenn ein Weg mit Player-Skript erfolgreich war (Skript und Solver geladen).
         if !resolved.summary.contains(Self.noScriptMark) { warm = true }
-        return resolved
     }
 
     /// Ein Durchlauf über alle Wege (zeitversetzt parallel) mit festen [tokens].

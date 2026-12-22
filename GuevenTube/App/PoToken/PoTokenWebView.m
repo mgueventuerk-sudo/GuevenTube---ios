@@ -6,6 +6,7 @@
 @property (nonatomic, strong) WKWebView *webView;
 @property (nonatomic, copy, nullable) void (^loadCompletion)(NSString *_Nullable);
 @property (nonatomic, readwrite) BOOL terminated;
+@property (nonatomic, strong, nullable) NSURL *pageURL;
 @end
 
 @implementation PoTokenWebView
@@ -36,6 +37,7 @@
 
 - (void)loadHTML:(NSString *)html baseURL:(NSString *)baseURL completion:(void (^)(NSString *_Nullable))completion {
     self.loadCompletion = completion;
+    self.pageURL = [NSURL URLWithString:baseURL];
     [self.webView loadHTMLString:html baseURL:[NSURL URLWithString:baseURL]];
 }
 
@@ -81,10 +83,28 @@
 
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView { [self close]; }
 
-// Nichts nachladen: Nur die eigene Seite, alles andere (Weiterleitungen, Verweise) wird verworfen.
+// Gleiche Seite: Schema, Host, Port und Pfad („“ = „/“) stimmen überein, ohne Abfrage.
+static BOOL PTIsSamePage(NSURL *_Nullable a, NSURL *_Nullable b) {
+    if (a.scheme == nil || a.host == nil || b.scheme == nil || b.host == nil || a.query != nil) { return NO; }
+    NSString *pa = a.path.length > 0 ? a.path : @"/";
+    NSString *pb = b.path.length > 0 ? b.path : @"/";
+    BOOL samePort = (a.port == nil && b.port == nil) || [a.port isEqual:b.port];
+    return [a.scheme caseInsensitiveCompare:b.scheme] == NSOrderedSame && [a.host caseInsensitiveCompare:b.host] == NSOrderedSame
+        && samePort && [pa isEqualToString:pb];
+}
+
+// Nichts nachladen: Im Hauptrahmen nur die eigene Seite (oder about:blank), alles andere (Weiterleitungen, Verweise,
+// neue Fenster) wird verworfen. Unterrahmen wie bisher.
 - (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
                                                      decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
-    decisionHandler(navigationAction.navigationType == WKNavigationTypeOther ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+    if (navigationAction.navigationType != WKNavigationTypeOther || navigationAction.targetFrame == nil) {
+        decisionHandler(WKNavigationActionPolicyCancel);
+        return;
+    }
+    if (!navigationAction.targetFrame.isMainFrame) { decisionHandler(WKNavigationActionPolicyAllow); return; }
+    NSURL *url = navigationAction.request.URL;
+    BOOL allowed = [url.absoluteString isEqualToString:@"about:blank"] || PTIsSamePage(url, self.pageURL);
+    decisionHandler(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
 
 @end

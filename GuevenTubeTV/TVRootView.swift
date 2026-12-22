@@ -86,9 +86,11 @@ struct TVRootView: View {
     @ObservedObject private var navDepth = TVNavDepth.shared
     /// Bereits geöffnete Reiter bleiben im Speicher (Suche, Mediathek behalten ihren Zustand wie bei `TabView`).
     @State private var visited: Set<Int> = [UserDefaults.standard.integer(forKey: "tab")]
+    /// Wechselt den Inhalt erst, wenn der Fokus kurz auf einem Reiter ruht: Ein Wisch über die Leiste lädt sonst jeden Reiter.
+    @State private var focusTask: Task<Void, Never>?
 
     private var exitAction: (() -> Void)? {
-        if navDepth.count > 0 || (topFocus != nil && tab == 0) { return nil }
+        if navDepth.counts[tab, default: 0] > 0 || (topFocus != nil && tab == 0) { return nil }
         return { if topFocus == nil { topFocus = .tab(tab) } else { tab = 0; topFocus = .tab(0) } }
     }
 
@@ -109,6 +111,7 @@ struct TVRootView: View {
                 ForEach([0, 1, 2, 3, 4], id: \.self) { id in
                     if visited.contains(id) || tab == id {
                         page(id)
+                            .environment(\.tvTabId, id)
                             .opacity(tab == id ? 1 : 0)
                             .disabled(tab != id)
                             .accessibilityHidden(tab != id)
@@ -117,8 +120,16 @@ struct TVRootView: View {
             }
         }
         .defaultFocus($topFocus, TVTopFocus.tab(tab))
-        // Wie die System-Reiterleiste: Fokus auf einem Reiter zeigt dessen Inhalt.
-        .onChange(of: topFocus) { _, f in if case .tab(let id)? = f { tab = id } }
+        // Wie die System-Reiterleiste: Fokus auf einem Reiter zeigt dessen Inhalt (nach kurzer Ruhe; Auswählen wechselt sofort).
+        .onChange(of: topFocus) { _, f in
+            focusTask?.cancel()
+            guard case .tab(let id)? = f, id != tab else { return }
+            focusTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard !Task.isCancelled, topFocus == .tab(id) else { return }
+                tab = id
+            }
+        }
         .onChange(of: tab) { _, new in visited.insert(new) }
         .environment(\.tvSelectTab, { tab = $0 })
         .environmentObject(app)
@@ -129,7 +140,8 @@ struct TVRootView: View {
         .fullScreenCover(isPresented: $app.showPlayer) {
             TVPlayerView(player: app.player).environmentObject(app).environmentObject(music)
         }
-        .fullScreenCover(item: Binding(get: { app.showPlayer ? nil : app.channelRoute }, set: { app.channelRoute = $0 })) { c in
+        // Startet auf der Kanal-Seite ein Video, verschwindet sie nur vorübergehend: Leeren nur beim echten Schließen.
+        .fullScreenCover(item: Binding(get: { app.showPlayer ? nil : app.channelRoute }, set: { if $0 != nil || !app.showPlayer { app.channelRoute = $0 } })) { c in
             TVChannelView(channel: c).environmentObject(app).environmentObject(music)
         }
         // Player zu (Zurück, Menü-Taste, Schließen): Video aus, nur Musik darf weiterlaufen.

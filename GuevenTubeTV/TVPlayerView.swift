@@ -79,7 +79,8 @@ struct TVPlayerView: View {
     }
 }
 
-/// Nur-Ton-Ansicht für Musik: großes Cover, Titel, Fortschritt, Warteschlange. Fernbedienung: Play/Pause, links/rechts = Titel, hoch/runter = ±10 s.
+/// Nur-Ton-Ansicht für Musik: großes Cover, Titel, Fortschritt, Warteschlange. Fernbedienung: Play/Pause; links/rechts/hoch/runter bewegen
+/// den Fokus zwischen den Tasten und der Warteschlange (Titelwechsel über die Vor/Zurück-Tasten).
 /// Schlaf-Timer: pausiert die Wiedergabe nach der gewählten Zeit (nur Apple TV; auf dem iPhone gibt es ihn nicht).
 @MainActor
 final class TVSleepTimer: ObservableObject {

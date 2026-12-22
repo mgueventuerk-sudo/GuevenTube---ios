@@ -176,6 +176,20 @@ final class StreamResolverTests: XCTestCase {
         XCTAssertEqual(r.adaptiveFormats.first?.url, "https://rr1.googlevideo.com/videoplayback?id=1&n=NALT")
     }
 
+    func testThrottledFallbackIsCachedOnlyBriefly() async throws {
+        let direct = self.direct
+        let s = make({ profile, _, _, _ in
+            profile.id == "visionos" ? self.unplayable("UNPLAYABLE", "gesperrt") : self.playable(formats: direct)
+        }, solver: { let f = FakeSolver(); f.failWith = "Skript geändert"; return f }())
+        let r = try await s.resolver.resolve("vid12345678")
+        XCTAssertTrue(r.throttlingUnsolved)
+        let soon = await s.resolver.cached("vid12345678")
+        XCTAssertNotNil(soon, "kurz gemerkt (Vorladen → Start)")
+        s.clock.now += StreamResolver.degradedCacheMs + 1
+        let later = await s.resolver.cached("vid12345678")
+        XCTAssertNil(later, "gedrosselte Notlösung nicht stundenlang behalten")
+    }
+
     func testEnhancedExceptResultCountsAsUnsolved() async throws {
         let direct = self.direct
         let solver = FakeSolver()
@@ -262,6 +276,38 @@ final class StreamResolverTests: XCTestCase {
         let r = try await s.resolver.resolve("vid12345678")
         XCTAssertEqual(r.clientLabel, "visionOS", "zweiter Durchlauf nach dem Zurücksetzen der Besucher-Kennung")
         XCTAssertEqual(counter.n, 2)
+    }
+
+    func testBotCheckRetryUsesStreamingTokenOfFreshVisitorData() async throws {
+        final class ResettingEndpoint: PlayerEndpoint, @unchecked Sendable {
+            private let lock = NSLock()
+            private var visitor = "VD1"
+            private var resets = 0
+            let handler: @Sendable (Int) -> JSON
+            init(_ handler: @escaping @Sendable (Int) -> JSON) { self.handler = handler }
+            func player(videoId: String, signatureTimestamp: Int?, poToken: String?, profile: PlayerClientProfile, useAccount: Bool) async throws -> JSON {
+                handler(lock.withLock { resets })
+            }
+            func hasAccount() async -> Bool { false }
+            func currentVisitorData() async -> String? { lock.withLock { visitor } }
+            func resetVisitorData() async throws { lock.withLock { resets += 1; visitor = "VD2" } }
+        }
+        struct VisitorBoundTokens: PoTokenProviding {
+            func tokens(videoId: String, visitorData: String?, generate: Bool) async -> PoTokens? { nil }
+            func streamingTokens(visitorData: String?) async -> PoTokens? {
+                visitorData.map { PoTokens(player: "", streaming: "S-\($0)", generated: true) }
+            }
+        }
+        let direct = self.direct
+        let endpoint = ResettingEndpoint { resets in
+            resets == 0 ? self.unplayable("LOGIN_REQUIRED", "Sign in to confirm you’re not a bot") : self.playable(formats: direct)
+        }
+        let clock = ResolverClock()
+        let resolver = StreamResolver(endpoint: endpoint, registry: FakeRegistry(), solver: FakeSolver(), scripts: FakeScripts(), poTokens: VisitorBoundTokens(),
+                                      health: RouteHealth(store: MemStore()) { clock.now }, autoPoToken: true, alwaysPoToken: true, nowMs: { clock.now })
+        let r = try await resolver.resolve("vid12345678")
+        let url = try XCTUnwrap(r.adaptiveFormats.first?.url)
+        XCTAssertTrue(url.hasSuffix("pot=S-VD2"), "pot gehört zur neuen visitorData, nicht zur verworfenen: \(url)")
     }
 
     func testAlwaysPoTokenAppendsStreamingTokenWithoutMintingPlayerToken() async throws {

@@ -136,7 +136,13 @@ public actor SponsorBlockClient {
 
     private struct VideoDto: Decodable {
         let videoID: String
-        let segments: [SegmentDto]?
+        let segments: [Tolerant<SegmentDto>]?
+    }
+    /// Element, das bei unerwartetem Aufbau `nil` ergibt: Die Hash-Präfix-Antwort enthält viele fremde Videos, ein
+    /// ungewöhnlicher Eintrag darf nicht die ganze Antwort verwerfen.
+    private struct Tolerant<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) throws { value = try? T(from: decoder) }
     }
     private struct SegmentDto: Decodable {
         let category: String
@@ -156,9 +162,9 @@ public actor SponsorBlockClient {
         let response = try await transport.send(request(videoId, categories: categories, actionTypes: "[\"skip\"]"))
         if response.code == 404 { return [] }
         guard response.isSuccessful else { throw SponsorBlockHTTPError(code: response.code) }
-        let videos = try JSONDecoder().decode([VideoDto].self, from: response.body)
+        let videos = try JSONDecoder().decode([Tolerant<VideoDto>].self, from: response.body).compactMap(\.value)
         guard let match = videos.first(where: { $0.videoID == videoId }) else { return [] }
-        return (match.segments ?? []).compactMap { dto in
+        return (match.segments ?? []).compactMap(\.value).compactMap { dto in
             guard (dto.actionType ?? "skip") == "skip", dto.segment.count >= 2, let category = SponsorCategory.fromApiKey(dto.category) else { return nil }
             guard let start = Self.ms(dto.segment[0]), let end = Self.ms(dto.segment[1]) else { return nil }
             guard end > start else { return nil }
@@ -179,8 +185,8 @@ public actor SponsorBlockClient {
         } catch { return nil }
         guard response.isSuccessful || response.code == 404 else { return nil }
         var result: Int64?
-        if response.isSuccessful, let videos = try? JSONDecoder().decode([VideoDto].self, from: response.body) {
-            result = videos.first(where: { $0.videoID == videoId })?.segments?
+        if response.isSuccessful, let videos = try? JSONDecoder().decode([Tolerant<VideoDto>].self, from: response.body).compactMap(\.value) {
+            result = videos.first(where: { $0.videoID == videoId })?.segments?.compactMap(\.value)
                 .first(where: { $0.category == "poi_highlight" && !$0.segment.isEmpty }).flatMap { Self.ms($0.segment[0]) }
         }
         if let result { highlights.put(videoId, result) } else { noHighlight.put(videoId, true) }

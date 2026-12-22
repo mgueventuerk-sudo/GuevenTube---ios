@@ -72,6 +72,30 @@ final class SecretStorageTests: XCTestCase {
         XCTAssertTrue(all.isEmpty)
     }
 
+    func testUnreadableIndexIsNotOverwritten() async {
+        let backend = InMemorySecretBackend()
+        let store = KeychainAccountStore(backend: backend)
+        await store.upsert(account("k1"))
+        backend.unreadableKeys = ["accounts.ids"]
+        let saved = await store.upsert(account("k2"), makeActive: false)
+        XCTAssertFalse(saved, "Index nicht lesbar: nichts schreiben")
+        await store.remove("k2")
+        backend.unreadableKeys = []
+        let all = await store.allAccounts().map(\.accountId)
+        XCTAssertEqual(all, ["k1"], "übrige Konten bleiben im Index")
+    }
+
+    func testSetPinFailsWhenOldPinRemains() async throws {
+        let backend = InMemorySecretBackend()
+        let lock = ProfileLock(store: BackendProfileLockStore(backend: backend, plain: InMemoryStringStore()), iterations: 10)
+        try await lock.setPin("1234")
+        backend.failWrites = true
+        do { try await lock.setPin("5678"); XCTFail("Schreibfehler muss gemeldet werden") } catch { XCTAssertEqual(error as? ProfileLock.StorageFailed, ProfileLock.StorageFailed()) }
+        backend.failWrites = false
+        let old = await lock.verify("1234")
+        XCTAssertEqual(old, .ok)
+    }
+
     func testCorruptAccountEntryIsSkippedNotCrashing() async {
         let backend = InMemorySecretBackend()
         let store = KeychainAccountStore(backend: backend)

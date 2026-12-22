@@ -9,6 +9,7 @@ struct PlaylistsView: View {
     @State private var renaming: LocalPlaylistWithCount?
     @State private var renameText = ""
     @State private var message: String?
+    @State private var deleting: LocalPlaylistWithCount?
     @StateObject private var downloads = DownloadsModel()
     private let library = AppEnvironment.shared.library
 
@@ -21,7 +22,7 @@ struct PlaylistsView: View {
                     HStack { Text(p.name); Spacer(); Text("\(p.itemCount)").foregroundStyle(.secondary) }
                 }
                 .swipeActions {
-                    Button("Löschen", role: .destructive) { Task { await library.deletePlaylist(p.id); await reload() } }
+                    Button("Löschen") { deleting = p }.tint(.red)
                     Button("Umbenennen") { renameText = p.name; renaming = p }.tint(.blue)
                 }
                 .contextMenu {
@@ -41,7 +42,11 @@ struct PlaylistsView: View {
         }
         .downloadNotice(downloads)
         .navigationTitle("Playlists")
-        .toolbar { Button { newName = ""; showNew = true } label: { Image(systemName: "plus") } }
+        .toolbar { Button { newName = ""; showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Neue Playlist") }
+        .confirmationDialog("Playlist löschen?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible, presenting: deleting) { p in
+            Button("„\(p.name)“ löschen", role: .destructive) { Task { await library.deletePlaylist(p.id); await reload() } }
+        }
         .alert("Neue Playlist", isPresented: $showNew) {
             TextField("Name", text: $newName)
             Button("Anlegen") { Task { await create() } }
@@ -61,6 +66,8 @@ struct PlaylistsView: View {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         if LocalLibrary.reservedNames.contains(name) { message = "Dieser Name ist reserviert."; return }
+        // `playlistId(named:)` liefert auch eine gleichnamige Musik-Playlist; dann nichts anlegen, sondern Bescheid geben.
+        if await library.playlists().contains(where: { $0.name == name }) { message = "Es gibt schon eine Playlist mit diesem Namen."; return }
         message = nil
         await library.playlistId(named: name)
         await reload()
@@ -123,6 +130,7 @@ struct AddToPlaylistMenu<MenuLabel: View>: View {
     @State private var accountLists: [AccountPlaylist]?
     @State private var newAccountList = false
     @State private var accountError: String?
+    @State private var localError: String?
     private let library = AppEnvironment.shared.library
     private let account = AccountPlaylists(service: AppEnvironment.shared.innerTube)
 
@@ -166,10 +174,17 @@ struct AddToPlaylistMenu<MenuLabel: View>: View {
             Button("Anlegen und hinzufügen") {
                 let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !name.isEmpty, !LocalLibrary.reservedNames.contains(name) else { return }
-                Task { let id = await library.playlistId(named: name); await library.add(video, to: id) }
+                Task {
+                    // Gleichnamige Musik-Playlist: das Video nicht dort ablegen.
+                    if await library.playlists().contains(where: { $0.name == name && $0.isMusic }) { localError = "Es gibt schon eine Musik-Playlist mit diesem Namen."; return }
+                    let id = await library.playlistId(named: name); await library.add(video, to: id)
+                }
             }
             Button("Abbrechen", role: .cancel) {}
         }
+        .alert("Playlist", isPresented: Binding(get: { localError != nil }, set: { if !$0 { localError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(localError ?? "") }
     }
 
     private func loadAccountLists() async {

@@ -71,4 +71,15 @@ final class PlayerManagerTests: XCTestCase {
         pm.trackCommands = nil
         XCTAssertFalse(c.nextTrackCommand.isEnabled); XCTAssertFalse(c.previousTrackCommand.isEnabled)
     }
+
+    /// Nur-Ton mit HLS-Adresse bekommt einen Notweg: Scheitert der Tonstrom (hier ungültige Adresse, kein Netz), folgt HLS statt Fehler.
+    func testAudioOnlyWithHlsFallbackFallsBackToHls() async {
+        let pm = PlayerManager()
+        var p = plan(.audioOnly(url: ""))
+        p.hlsFallbackUrl = dead
+        pm.play(p)
+        for _ in 0..<50 where pm.plan?.source != .hls(url: dead) { try? await Task.sleep(nanoseconds: 100_000_000) }
+        XCTAssertEqual(pm.plan?.source, .hls(url: dead), "kein HLS-Notweg für Nur-Ton")
+        pm.stop()
+    }
 }

@@ -19,6 +19,15 @@ final class SponsorSkipPlannerTests: XCTestCase {
         XCTAssertEqual(p.update(positionMs: 20_100), .none)
     }
 
+    func testAdjacentAutoSegmentAfterOwnSeekIsSkippedToo() {
+        // Früher: Nach dem eigenen Sprung blieb die alte Position gemerkt, die nächste Meldung galt als Spulen → nur Knopf.
+        let next = SponsorSegment(uuid: "c", category: .sponsor, startMs: 20_000, endMs: 30_000)
+        var p = planner([sponsor, next])
+        XCTAssertEqual(p.update(positionMs: 9_800), .none)
+        XCTAssertEqual(p.update(positionMs: 10_000), .seek(toMs: 20_000, segment: sponsor))
+        XCTAssertEqual(p.update(positionMs: 20_000), .seek(toMs: 30_000, segment: next))
+    }
+
     func testStartInsideSegmentSkipsButUserSeekOnlyOffersButton() {
         var p = planner([sponsor])
         XCTAssertEqual(p.update(positionMs: 12_000), .seek(toMs: 20_000, segment: sponsor)) // Fortsetzen mitten im Segment

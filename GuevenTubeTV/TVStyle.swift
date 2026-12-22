@@ -111,15 +111,32 @@ struct TVIconStyle: ButtonStyle {
     }
 }
 
-/// Zählt geöffnete Unterseiten (Detail, Playlist). Menü-Taste: erst diese schließen (macht das System), dann erst Start/App.
+/// Zählt geöffnete Unterseiten (Detail, Playlist) je Reiter. Menü-Taste: erst diese schließen (macht das System), dann erst Start/App.
+/// Je Reiter, weil ausgeblendete Reiter im Speicher bleiben: Ihre Unterseiten melden kein `onDisappear` und zählten sonst weiter mit.
 @MainActor final class TVNavDepth: ObservableObject {
     static let shared = TVNavDepth()
-    @Published var count = 0
+    @Published var counts: [Int: Int] = [:]
+}
+
+private struct TVTabIdKey: EnvironmentKey { static let defaultValue = -1 }
+extension EnvironmentValues {
+    /// Reiter, in dem eine Ansicht liegt (-1 = außerhalb der Reiter, z. B. Kanal-Seite).
+    var tvTabId: Int {
+        get { self[TVTabIdKey.self] }
+        set { self[TVTabIdKey.self] = newValue }
+    }
+}
+
+private struct TVSubpageModifier: ViewModifier {
+    @Environment(\.tvTabId) private var tabId
+    func body(content: Content) -> some View {
+        content
+            .onAppear { TVNavDepth.shared.counts[tabId, default: 0] += 1 }
+            .onDisappear { TVNavDepth.shared.counts[tabId] = max(0, TVNavDepth.shared.counts[tabId, default: 0] - 1) }
+    }
 }
 
 extension View {
     /// Als Unterseite markieren, damit das Root-Menü nicht dazwischenfunkt, solange sie offen ist.
-    func tvSubpage() -> some View {
-        onAppear { TVNavDepth.shared.count += 1 }.onDisappear { TVNavDepth.shared.count = max(0, TVNavDepth.shared.count - 1) }
-    }
+    func tvSubpage() -> some View { modifier(TVSubpageModifier()) }
 }

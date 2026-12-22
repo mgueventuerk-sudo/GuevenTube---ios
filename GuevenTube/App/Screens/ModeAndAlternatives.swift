@@ -9,6 +9,7 @@ enum AppMode { static let key = "appMode" }
 private struct ModeToolbar: ViewModifier {
     @AppStorage(AppMode.key) private var mode = "video"
     @State private var showAccount = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     let showPicker: Bool
 
     private var picker: some View {
@@ -24,13 +25,13 @@ private struct ModeToolbar: ViewModifier {
                         .accessibilityLabel("Konto und Einstellungen")
                 }
                 if showPicker && !GTGlass.isAvailable {
-                    ToolbarItem(placement: .principal) { picker.frame(width: 180) }
+                    ToolbarItem(placement: .principal) { picker.frame(width: typeSize.isAccessibilitySize ? nil : 180) }
                 }
             }
             // iOS 26+: Video | Musik schwebt als Glaskapsel über dem Inhalt.
             .safeAreaInset(edge: .top, spacing: 0) {
                 if showPicker && GTGlass.isAvailable {
-                    picker.frame(width: 220).padding(4)
+                    picker.frame(width: typeSize.isAccessibilitySize ? nil : 220).padding(4)
                         .glassSurface(Capsule())
                         .frame(maxWidth: .infinity).padding(.bottom, 4)
                 }

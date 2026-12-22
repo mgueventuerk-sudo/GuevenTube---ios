@@ -464,7 +464,10 @@ struct MusicDetailView: View {
 
     var body: some View {
         List {
-            if let error { Text(error).font(.subheadline).foregroundStyle(GT.secondaryText) }
+            if let error {
+                Text(error).font(.subheadline).foregroundStyle(GT.secondaryText)
+                if detail == nil { Button("Erneut versuchen") { self.error = nil; Task { await load() } } }
+            }
             if let d = detail {
                 Section {
                     HStack(spacing: 12) {
@@ -532,7 +535,7 @@ struct MusicDetailView: View {
         .navigationTitle(collection.title)
         .navigationBarTitleDisplayMode(.inline)
         .downloadNotice(downloads)
-        .task { await load() }
+        .task { if detail == nil { await load() } }
     }
 
     private func load() async {

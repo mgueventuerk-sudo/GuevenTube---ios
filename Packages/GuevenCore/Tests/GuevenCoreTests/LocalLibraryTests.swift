@@ -149,6 +149,30 @@ final class LocalLibraryTests: XCTestCase {
         try? FileManager.default.removeItem(at: dir)
     }
 
+    func testCorruptFileIsKeptAsideBeforeFirstOverwrite() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ll\(UUID().uuidString)"); defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = dir.appendingPathComponent("lib.json"), backup = dir.appendingPathComponent("lib.json.corrupt")
+        try Data("{kaputt".utf8).write(to: f)
+        let l = lib(f)
+        await l.addSearch("a")
+        XCTAssertEqual(try Data(contentsOf: backup), Data("{kaputt".utf8), "Original bleibt als .corrupt erhalten")
+        await l.addSearch("b")
+        XCTAssertEqual(try Data(contentsOf: backup), Data("{kaputt".utf8), "nur vor dem ersten Überschreiben")
+        let s = await lib(f).recentSearches(); XCTAssertEqual(s, ["b", "a"])
+    }
+
+    func testMissingFieldsGetDefaultsInsteadOfWipingData() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ll\(UUID().uuidString)"); defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = dir.appendingPathComponent("lib.json")
+        try Data(#"{"searches":[{"query":"alt","searchedAt":5}]}"#.utf8).write(to: f)
+        let l = lib(f)
+        let s = await l.recentSearches(); XCTAssertEqual(s, ["alt"])
+        let id = await l.playlistId(named: "Neu"); XCTAssertEqual(id, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("lib.json.corrupt").path))
+    }
+
     func testUpdatesStreamFires() async {
         let l = lib()
         let stream = await l.updates()

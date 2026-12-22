@@ -40,21 +40,21 @@ final class GuevenTubeUITests: XCTestCase {
     }
 
     func testSearchShowsResults() {
-        let app = launch(["-tab", "1", "-screenshotQuery", "Daft Punk"])
+        let app = launch(["-tab", "1", "-appMode", "video", "-screenshotQuery", "Daft Punk"])
         XCTAssertTrue(app.cells.firstMatch.waitForExistence(timeout: 60), "Suche zeigt keine Ergebnisse")
         snap("suche")
     }
 
     /// Ohne Live-YouTube: Startargument `-offlineMock YES` liefert feste Suchtreffer (OfflineMockTransport).
     func testSearchShowsFixedResultsOffline() {
-        let app = launch(["-tab", "1", "-offlineMock", "YES", "-screenshotQuery", "egal"])
+        let app = launch(["-tab", "1", "-appMode", "video", "-offlineMock", "YES", "-screenshotQuery", "egal"])
         XCTAssertTrue(app.staticTexts["Mock Ergebnis Eins"].waitForExistence(timeout: 30), "Fester Treffer 1 fehlt")
         XCTAssertTrue(app.staticTexts["Mock Ergebnis Drei"].exists, "Fester Treffer 3 fehlt")
         snap("suche-offline")
     }
 
     func testVideoPlaybackStartsWithoutError() {
-        let app = launch(["-tab", "0", "-screenshotPlay", "dQw4w9WgXcQ"])
+        let app = launch(["-tab", "0", "-appMode", "video", "-screenshotPlay", "dQw4w9WgXcQ"])
         // „Auflösung X ms · Start Y ms“ erscheint erst, wenn das Video wirklich läuft (readyToPlay).
         let started = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Start ' AND label CONTAINS ' ms'")).firstMatch
         let failed = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'gerade nicht laden' OR label CONTAINS 'Zeitüberschreitung'")).firstMatch
@@ -75,6 +75,8 @@ final class GuevenTubeUITests: XCTestCase {
         let shown = mini.waitForExistence(timeout: 90)
         if !shown { let a = XCTAttachment(string: app.debugDescription); a.name = "ui-tree"; a.lifetime = .keepAlways; add(a) }
         XCTAssertTrue(shown, "Mini-Player erscheint nicht")
+        // Erst „Pause“ statt „Abspielen“ beweist, dass der Titel wirklich läuft (Zustand `.playing`).
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 90), "Musik spielt nicht (kein Pause-Knopf)")
         snap("musik-mini")
         let next = app.buttons["Nächster Titel"]
         if next.waitForExistence(timeout: 10) { next.tap() }
@@ -144,11 +146,13 @@ final class GuevenTubeUITests: XCTestCase {
         let app = launch(["-tab", "0"])
         let music = app.segmentedControls.buttons["Musik"]
         XCTAssertTrue(music.waitForExistence(timeout: 20)); music.tap()
+        // Die Wahl wird gespeichert: zurück auf Video, sonst laufen spätere Tests ohne `-appMode` in der Musik-Welt.
+        defer { app.segmentedControls.buttons["Video"].tap() }
         Thread.sleep(forTimeInterval: 8); try audit(app)
     }
 
     func testAuditSearchWithResults() throws {
-        let app = launch(["-tab", "1", "-screenshotQuery", "Daft Punk"])
+        let app = launch(["-tab", "1", "-appMode", "video", "-screenshotQuery", "Daft Punk"])
         XCTAssertTrue(app.cells.firstMatch.waitForExistence(timeout: 60), "Suche ohne Ergebnis")
         try audit(app)
     }

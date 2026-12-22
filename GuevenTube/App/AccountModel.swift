@@ -47,7 +47,10 @@ final class AccountModel: ObservableObject {
         let flow = DeviceAuthFlow(oauth: env.oauth, profiles: InnerTubeProfileSource(service: env.innerTube), store: env.accounts,
                                   trace: { t in Task { @MainActor [weak self] in self?.note(t) } })
         task = Task { [weak self] in
-            await flow.run(resume: resume, onPending: { Self.savePending($0) }, report: { s in Task { @MainActor in self?.state = s } })
+            // Rückrufe einer abgebrochenen oder ersetzten Anmeldung verwerfen (sonst überschreiben sie „.idle“ bzw. speichern den Code neu).
+            await flow.run(resume: resume,
+                           onPending: { p in Task { @MainActor in if self?.generation == mine { Self.savePending(p) } } },
+                           report: { s in Task { @MainActor in if self?.generation == mine { self?.state = s } } })
             await self?.refresh()
             if let self, self.generation == mine { self.task = nil }
         }
@@ -60,7 +63,7 @@ final class AccountModel: ObservableObject {
         startSignIn(resume: p)
     }
 
-    func cancelSignIn() { task?.cancel(); task = nil; Self.savePending(nil); state = .idle }
+    func cancelSignIn() { task?.cancel(); task = nil; generation += 1; Self.savePending(nil); state = .idle }
 
     func select(_ id: String?) async { _ = await env.accounts.setActive(id); await refresh() }
     func remove(_ id: String) async { await env.accounts.remove(id); await refresh() }

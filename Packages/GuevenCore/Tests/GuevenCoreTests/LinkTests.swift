@@ -271,6 +271,10 @@ final class LinkHandshakeTests: XCTestCase {
         var wrongKey = device; wrongKey.linkKey = LinkB64.encode(Data(repeating: 8, count: 32))
         let (_, e4, _, se4) = await run(t) { end in try await lc.resume(transport: end, deviceId: "ph", deviceName: "i", tv: wrongKey) }
         XCTAssertNotNil(e4); XCTAssertNotNil(se4)   // falscher Kopplungsschlüssel: Entschlüsselung der ersten Nachricht scheitert
+
+        var otherTv = device; otherTv.id = "tv-anders"
+        let (_, e5, _, _) = await run(t) { end in try await lc.resume(transport: end, deviceId: "ph", deviceName: "i", tv: otherTv) }
+        XCTAssertEqual(e5 as? LinkRejectedError, LinkRejectedError(reason: "tvId"))
     }
 
     func testConcurrentSendsArriveInOrder() async throws {
@@ -326,6 +330,20 @@ final class LinkStoreTests: XCTestCase {
         XCTAssertEqual(all.map(\.id), ["d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9"]); XCTAssertEqual(all.last?.name, "neu")
         try await s.remove("d3"); let after = await s.load(); XCTAssertEqual(after.count, 7)
         let again = await LinkStore(secrets: secrets, deviceModel: "x").deviceId(); XCTAssertEqual(again, id1)
+    }
+
+    func testUnreadableStoreIsNeverOverwritten() async throws {
+        let backend = InMemorySecretBackend()
+        let s = LinkStore(secrets: BackendSecretStore(backend: backend), deviceModel: "x")
+        let id = await s.deviceId()
+        try await s.save(PairedDevice(id: "d1", name: "n", linkKey: "k"))
+        backend.unreadableKeys = ["link.devices", "link.device_id"]
+        do { try await s.save(PairedDevice(id: "d2", name: "n", linkKey: "k")); XCTFail("darf nicht schreiben") } catch { XCTAssertEqual(error as? LinkStoreUnreadable, LinkStoreUnreadable()) }
+        do { try await s.remove("d1"); XCTFail("darf nicht schreiben") } catch { XCTAssertEqual(error as? LinkStoreUnreadable, LinkStoreUnreadable()) }
+        _ = await s.deviceId()
+        backend.unreadableKeys = []
+        let all = await s.load(); XCTAssertEqual(all.map(\.id), ["d1"])
+        let again = await s.deviceId(); XCTAssertEqual(again, id, "gespeicherte Geräte-ID bleibt erhalten")
     }
 
     func testStoreToleratesCorruptData() async {

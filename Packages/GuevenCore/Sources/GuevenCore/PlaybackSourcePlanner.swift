@@ -106,7 +106,8 @@ public enum PlaybackSourcePlanner {
 
         if audioOnly {
             // Tonspur, deren Dauer laut YouTube weit über der Titellänge liegt (z. B. 10:43 statt 5:22), nur als letzte Wahl.
-            let length = data.details?.lengthSeconds ?? 0
+            // Begrenzen (ca. 100 Jahre): ein manipulierter Wert ließe `length * 1000 * 3 / 2` überlaufen (Absturz).
+            let length = Swift.min(data.details?.lengthSeconds ?? 0, 3_153_600_000)
             let plausible = DownloadQualityResolver.commonAudio(adaptive).filter { f in
                 guard length > 0, let d = f.approxDurationMs else { return true }
                 return d <= length * 1000 * 3 / 2

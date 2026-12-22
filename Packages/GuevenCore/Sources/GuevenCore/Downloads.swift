@@ -49,16 +49,58 @@ public struct DownloadRecord: Codable, Equatable, Sendable, Identifiable {
     public var updatedAt: Int64
 }
 
+extension DownloadRecord {
+    /// Felder mit Standardwert dürfen fehlen: ein später ergänztes Feld macht ältere Dateien nicht unlesbar.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int64.self, forKey: .id)
+        videoId = try c.decode(String.self, forKey: .videoId)
+        title = try c.decode(String.self, forKey: .title)
+        channelName = try c.decodeIfPresent(String.self, forKey: .channelName)
+        thumbnailUrl = try c.decodeIfPresent(String.self, forKey: .thumbnailUrl)
+        kind = try c.decode(DownloadKind.self, forKey: .kind)
+        qualityLabel = try c.decode(String.self, forKey: .qualityLabel)
+        status = try c.decode(DownloadStatus.self, forKey: .status)
+        progressPercent = try c.decodeIfPresent(Int.self, forKey: .progressPercent) ?? 0
+        downloadedBytes = try c.decodeIfPresent(Int64.self, forKey: .downloadedBytes) ?? 0
+        totalBytes = try c.decodeIfPresent(Int64.self, forKey: .totalBytes)
+        bytesPerSecond = try c.decodeIfPresent(Int64.self, forKey: .bytesPerSecond) ?? 0
+        stage = try c.decodeIfPresent(String.self, forKey: .stage)
+        fileLocation = try c.decodeIfPresent(String.self, forKey: .fileLocation)
+        fileSizeBytes = try c.decodeIfPresent(Int64.self, forKey: .fileSizeBytes)
+        errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage)
+        requestedQuality = try c.decodeIfPresent(String.self, forKey: .requestedQuality)
+        videoItag = try c.decodeIfPresent(Int.self, forKey: .videoItag)
+        audioItag = try c.decodeIfPresent(Int.self, forKey: .audioItag)
+        subtitleLanguageCode = try c.decodeIfPresent(String.self, forKey: .subtitleLanguageCode)
+        threadCount = try c.decodeIfPresent(Int.self, forKey: .threadCount) ?? 4
+        fileName = try c.decodeIfPresent(String.self, forKey: .fileName)
+        createdAt = try c.decode(Int64.self, forKey: .createdAt)
+        updatedAt = try c.decode(Int64.self, forKey: .updatedAt)
+    }
+}
+
 /// Download-Tabelle als JSON-Datei (ersetzt `DownloadDao`).
 public actor DownloadStore {
-    private struct Snapshot: Codable { var rows: [DownloadRecord] = []; var nextId: Int64 = 1 }
+    private struct Snapshot: Codable {
+        var rows: [DownloadRecord] = []; var nextId: Int64 = 1
+        init() {}
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            rows = try c.decodeIfPresent([DownloadRecord].self, forKey: .rows) ?? []
+            nextId = try c.decodeIfPresent(Int64.self, forKey: .nextId) ?? 1
+        }
+    }
     private let file: URL?
     private var data: Snapshot
+    /// Datei vorhanden, aber nicht lesbar: vor dem ersten Überschreiben als `<name>.corrupt` beiseitelegen.
+    private var keepCorruptFile = false
     private var listeners: [UUID: AsyncStream<Void>.Continuation] = [:]
 
     public init(file: URL? = nil) {
         self.file = file
-        if let file, let raw = try? Data(contentsOf: file), let d = try? JSONDecoder().decode(Snapshot.self, from: raw) { data = d } else { data = Snapshot() }
+        if let file, let raw = try? Data(contentsOf: file), let d = try? JSONDecoder().decode(Snapshot.self, from: raw) { data = d }
+        else { data = Snapshot(); keepCorruptFile = file.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
     }
 
     public func updates() -> AsyncStream<Void> {
@@ -70,6 +112,10 @@ public actor DownloadStore {
         if let file {
             do {
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if keepCorruptFile {
+                    try LocalLibrary.moveAside(file)
+                    keepCorruptFile = false
+                }
                 try JSONEncoder().encode(data).write(to: file, options: .atomic)
             } catch { /* bleibt im Speicher */ }
         }

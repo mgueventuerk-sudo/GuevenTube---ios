@@ -45,6 +45,7 @@ struct MusicPlaylistsView: View {
     @State private var renaming: LocalPlaylistWithCount?
     @State private var renameText = ""
     @State private var message: String?
+    @State private var deleting: LocalPlaylistWithCount?
     private let library = AppEnvironment.shared.library
 
     var body: some View {
@@ -58,13 +59,17 @@ struct MusicPlaylistsView: View {
                     HStack { Text(p.name); Spacer(); Text("\(p.itemCount)").foregroundStyle(.secondary) }
                 }
                 .swipeActions {
-                    Button("Löschen", role: .destructive) { Task { await library.deletePlaylist(p.id); await reload() } }
+                    Button("Löschen") { deleting = p }.tint(.red)
                     Button("Umbenennen") { renameText = p.name; renaming = p }.tint(.blue)
                 }
             }
         }
         .gtList()
         .navigationTitle("Musik-Playlists")
+        .confirmationDialog("Playlist löschen?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible, presenting: deleting) { p in
+            Button("„\(p.name)“ löschen", role: .destructive) { Task { await library.deletePlaylist(p.id); await reload() } }
+        }
         .toolbar { Button { newName = ""; showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Neue Playlist") }
         .alert("Neue Musik-Playlist", isPresented: $showNew) {
             TextField("Name", text: $newName)
