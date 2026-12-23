@@ -29,6 +29,8 @@ jobs:
           YT_TV_CLIENT_ID: ${{ secrets.YT_TV_CLIENT_ID }}
           YT_TV_CLIENT_SECRET: ${{ secrets.YT_TV_CLIENT_SECRET }}
           YT_WEB_API_KEY: ${{ secrets.YT_WEB_API_KEY }}
+          # Release-Lauf: leere Kennungen brechen ab (Bedingung wie beim Job `release`).
+          REQUIRE_SECRETS: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && github.ref == 'refs/heads/main') }}
         run: sh scripts/inject-secrets.sh
       - run: swift test --package-path Packages/GuevenCore
       - run: brew install xcodegen
@@ -51,7 +53,7 @@ jobs:
           xcodebuild archive -project GuevenTube.xcodeproj -scheme GuevenTube -configuration Release -sdk iphoneos -archivePath build/GT.xcarchive CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
           mkdir -p build/Payload && cp -R build/GT.xcarchive/Products/Applications/GuevenTube.app build/Payload/
           (cd build && zip -qr GuevenTube-unsigned.ipa Payload)
-          shasum -a 256 build/GuevenTube-unsigned.ipa > build/SHA256SUMS.txt
+          (cd build && shasum -a 256 GuevenTube-unsigned.ipa > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with: { name: GuevenTube-ipa, path: "build/GuevenTube-unsigned.ipa\nbuild/SHA256SUMS.txt" }
   tvos:
@@ -63,6 +65,8 @@ jobs:
           YT_TV_CLIENT_ID: ${{ secrets.YT_TV_CLIENT_ID }}
           YT_TV_CLIENT_SECRET: ${{ secrets.YT_TV_CLIENT_SECRET }}
           YT_WEB_API_KEY: ${{ secrets.YT_WEB_API_KEY }}
+          # Release-Lauf: leere Kennungen brechen ab (Bedingung wie beim Job `release`).
+          REQUIRE_SECRETS: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && github.ref == 'refs/heads/main') }}
         run: sh scripts/inject-secrets.sh
       - run: brew install xcodegen
       - run: xcodegen generate
@@ -78,7 +82,7 @@ jobs:
           xcodebuild archive -project GuevenTube.xcodeproj -scheme GuevenTubeTV -configuration Release -sdk appletvos -archivePath build/GTTV.xcarchive CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
           mkdir -p build/Payload && cp -R build/GTTV.xcarchive/Products/Applications/*.app build/Payload/
           (cd build && zip -qr GuevenTubeTV-unsigned.ipa Payload)
-          shasum -a 256 build/GuevenTubeTV-unsigned.ipa > build/SHA256SUMS-tv.txt
+          (cd build && shasum -a 256 GuevenTubeTV-unsigned.ipa > SHA256SUMS-tv.txt)
           /usr/libexec/PlistBuddy -c "Print :DTPlatformName" build/Payload/*.app/Info.plist || true
       - uses: actions/upload-artifact@v4
         with: { name: GuevenTubeTV-ipa, path: "build/GuevenTubeTV-unsigned.ipa\nbuild/SHA256SUMS-tv.txt" }
@@ -93,6 +97,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { pattern: "*-ipa", path: dist, merge-multiple: true }
+      - name: Tag gegen MARKETING_VERSION prüfen
+        env: { TAG: "${{ inputs.release_tag || github.ref_name }}" }
+        run: |
+          grep -qxF "    MARKETING_VERSION: ${TAG#v}" project.yml || { echo "::error::Tag $TAG passt nicht zu MARKETING_VERSION in project.yml"; exit 1; }
       - name: Tag setzen (nur manueller Start)
         if: github.event_name == 'workflow_dispatch'
         env: { TAG: "${{ inputs.release_tag }}" }

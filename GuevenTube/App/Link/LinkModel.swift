@@ -33,6 +33,14 @@ final class LinkModel: ObservableObject {
     private var channel: LinkChannel?
     private var job: Task<Void, Never>?
     private var reconnectTvId: String?
+    /// Verbindung, die noch im Handshake oder in der Code-Rückfrage steckt (`disconnect` schließt sie).
+    private var pending: NWFrameTransport?
+    private var handshake: Task<Void, Never>?
+    private var confirmation: PairConfirmation?
+    private var attempt = 0
+    private static let handshakeSeconds: UInt64 = 20
+    /// Großzügig: So lange darf sich jemand am Fernseher mit dem Bestätigen Zeit lassen.
+    private static let approvalSeconds: UInt64 = 180
     private static let maxProgress = 200
     private static let videoId = try! NSRegularExpression(pattern: "^[A-Za-z0-9_-]{11}$")
 
@@ -74,6 +82,7 @@ final class LinkModel: ObservableObject {
     private func startPair(name: String, fingerprint: [UInt8]?, token: String?, open: @escaping () async throws -> NWFrameTransport) {
         disconnect()
         connection = .connecting(name)
+        let mine = attempt
         job = Task { [weak self] in
             guard let self else { return }
             let transport: NWFrameTransport
@@ -81,17 +90,37 @@ final class LinkModel: ObservableObject {
                 if !Task.isCancelled { connection = .failed("\(name) ist nicht erreichbar. Sind beide Geräte im selben WLAN?") }
                 return
             }
+            guard !Task.isCancelled else { transport.close(); return }
+            pending = transport
+            limitHandshake(transport, seconds: Self.handshakeSeconds)
             do {
+                var shownCode = ""
                 let id = await env.link.deviceId(), me = await env.link.deviceName()
                 let result = try await client.pair(transport: transport, deviceId: id, deviceName: me, expectedFingerprint: fingerprint, token: token) { code in
                     let spaced = stride(from: 0, to: code.count, by: 3).map { i -> String in
                         let a = code.index(code.startIndex, offsetBy: i), b = code.index(a, offsetBy: 3, limitedBy: code.endIndex) ?? code.endIndex
                         return String(code[a..<b])
                     }.joined(separator: " ")
-                    Task { @MainActor in self.connection = .awaitingApproval(name: name, code: spaced) }
+                    shownCode = spaced
+                    Task { @MainActor in
+                        // Verspätet (abgebrochen oder schon beantwortet): weder Status noch Zeitgrenze anfassen.
+                        guard self.attempt == mine, self.handshake != nil else { return }
+                        self.connection = .awaitingApproval(name: name, code: spaced)
+                        self.limitHandshake(transport, seconds: Self.approvalSeconds)
+                    }
                 }
                 // Inzwischen „Trennen“ oder anderes Ziel gewählt.
                 guard !Task.isCancelled else { result.channel.close(); return }
+                endHandshake()
+                // Ohne QR-Token (Suche, Link von außen): erst nach Bestätigung am iPhone speichern und Verlauf senden.
+                if token == nil {
+                    let ask = PairConfirmation()
+                    confirmation = ask
+                    let confirmed = await ask.ask(name: result.device.name, code: shownCode)
+                    guard !Task.isCancelled else { result.channel.close(); return }
+                    confirmation = nil
+                    guard confirmed else { result.channel.close(); pending = nil; connection = .idle; return }
+                }
                 var device = result.device
                 if let r = transport.remote { device.host = r.host; device.port = r.port }
                 try? await env.link.save(device)
@@ -100,10 +129,14 @@ final class LinkModel: ObservableObject {
                 await runSession(result.channel, tvId: device.id)
             } catch let e as LinkRejectedError {
                 transport.close()
+                guard !Task.isCancelled else { return }
+                endHandshake()
                 connection = .failed(Self.message(forPairRejection: e.reason))
             } catch {
                 transport.close()
-                if !Task.isCancelled { connection = .failed("Kopplung fehlgeschlagen. Bitte am Fernseher einen neuen QR-Code öffnen.") }
+                guard !Task.isCancelled else { return }
+                endHandshake()
+                connection = .failed("Kopplung fehlgeschlagen. Bitte am Fernseher einen neuen QR-Code öffnen.")
             }
         }
     }
@@ -132,24 +165,47 @@ final class LinkModel: ObservableObject {
                 if !Task.isCancelled { connection = .failed("\(tv.name) ist nicht erreichbar. Ist GuevenTube am Fernseher geöffnet?") }
                 return
             }
+            guard !Task.isCancelled else { transport.close(); return }
+            pending = transport
+            limitHandshake(transport, seconds: Self.handshakeSeconds)
             do {
                 let channel = try await client.resume(transport: transport, deviceId: await env.link.deviceId(),
                                                       deviceName: await env.link.deviceName(), tv: tv)
                 guard !Task.isCancelled else { channel.close(); return }
+                endHandshake()
                 await runSession(channel, tvId: tv.id)
             } catch let e as LinkRejectedError {
                 transport.close()
+                guard !Task.isCancelled else { return }
+                endHandshake()
                 if e.reason == "unknown" { try? await env.link.remove(tv.id); await refreshPaired() }
                 connection = .failed(e.reason.hasPrefix("unknown") ? "Der Fernseher kennt dieses iPhone nicht mehr. Bitte entfernen und neu koppeln." : "Verbindung abgelehnt.")
             } catch {
                 transport.close()
-                if !Task.isCancelled { connection = .failed("Verbindung zu \(tv.name) fehlgeschlagen.") }
+                guard !Task.isCancelled else { return }
+                endHandshake()
+                connection = .failed("Verbindung zu \(tv.name) fehlgeschlagen.")
             }
         }
     }
 
+    /// Schließt die Verbindung, wenn der Handshake zu lange dauert; das hängende Lesen endet dann mit einem Fehler.
+    private func limitHandshake(_ transport: NWFrameTransport, seconds: UInt64) {
+        handshake?.cancel()
+        handshake = Task {
+            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+            if !Task.isCancelled { transport.close() }
+        }
+    }
+
+    private func endHandshake() { handshake?.cancel(); handshake = nil }
+
     func disconnect() {
         job?.cancel(); job = nil
+        attempt += 1
+        endHandshake()
+        confirmation?.answer(false); confirmation = nil
+        pending?.close(); pending = nil
         if let c = channel { Task { try? await c.send(LinkMessage(t: LinkMessage.bye)); c.close() } }
         channel = nil
         tvState = LinkPlayerState()
@@ -176,6 +232,7 @@ final class LinkModel: ObservableObject {
 
     private func runSession(_ channel: LinkChannel, tvId: String) async {
         self.channel = channel
+        pending = nil // ab jetzt schließt `disconnect` über den Kanal (erst „bye“, dann zu)
         connection = .connected(tvId: tvId, name: channel.peerName)
         // Verlauf abgleichen: eigene neueste Einträge senden, Antwort übernehmen (wie Android).
         let mine = await env.library.recentProgress(limit: Self.maxProgress).map(LinkProgress.init)
@@ -212,6 +269,8 @@ final class LinkModel: ObservableObject {
 
     // MARK: Gemeinsam schauen
 
+    private var openingId: String?
+
     /// Gleicht den iPhone-Player mit dem Fernseher ab (`WatchTogether.plan`, getestet). Seek/Pause erst, wenn der Player bereit ist.
     private func followTv() {
         guard watchTogether, isConnected, let app else { return }
@@ -223,9 +282,17 @@ final class LinkModel: ObservableObject {
             switch step {
             case .open(let id, let pos):
                 let s = tvState
-                app.play(VideoItem(videoId: id, title: s.title, channelName: s.author.isEmpty ? nil : s.author,
-                                   thumbnailUrl: s.thumbnailUrl ?? InnerTubeParser.fallbackThumbnail(id), isLive: s.isLive),
-                         startAtMs: pos)
+                let item = VideoItem(videoId: id, title: s.title, channelName: s.author.isEmpty ? nil : s.author,
+                                     thumbnailUrl: s.thumbnailUrl ?? InnerTubeParser.fallbackThumbnail(id), isLive: s.isLive)
+                guard openingId != id else { continue }
+                // Offene Blätter erst schließen, sonst kann das Player-Cover nicht erscheinen.
+                guard !app.showPlayer, RootView.dismissSheets() else { app.play(item, startAtMs: pos); continue }
+                openingId = id
+                Task {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    openingId = nil
+                    if watchTogether, isConnected { app.play(item, startAtMs: pos) }
+                }
             case .seekTo(let pos): if ready { app.player.seek(toMs: pos) }
             case .setPlaying(let on): if ready { on ? app.player.resume() : app.player.pause() }
             }

@@ -12,6 +12,13 @@ struct TVAccountView: View {
     @State private var pinMessage: String?
     @AppStorage("preferredPlayerClient") private var pinned = ""
     @State private var choices: [(id: String, label: String)] = []
+    /// Kindermodus: Konten erst nach PIN ändern; gilt, bis der Reiter verlassen wird.
+    @State private var accountsUnlocked = false
+    @State private var accountPin = ""
+    @State private var accountPinError: String?
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.scenePhase) private var scenePhase
+    private var accountsLocked: Bool { (settings.settings.kidsMode || kids.kidsModeActive) && !accountsUnlocked }
 
     var body: some View {
         NavigationStack {
@@ -19,7 +26,7 @@ struct TVAccountView: View {
                 VStack(alignment: .leading, spacing: 28) {
                     Text("Konto").tvSection()
                     ForEach(account.accounts, id: \.accountId) { a in accountRow(a) }
-                    signIn
+                    if accountsLocked { accountUnlock } else { signIn }
 
                     Text("Kindermodus").tvSection().padding(.top, 20)
                     Button { let on = !settings.settings.kidsMode; guarded(turningOn: on) { settings.change { $0.kidsMode = on } } } label: {
@@ -76,6 +83,11 @@ struct TVAccountView: View {
             }
             .task { await settings.load(); await account.refresh(); choices = await AppEnvironment.shared.resolver.clientChoices() }
             .onChange(of: account.activeId) { _, _ in NotificationCenter.default.post(name: .tvAccountChanged, object: nil) }
+            .onChange(of: account.state) { _, state in
+                if case .success = state { NotificationCenter.default.post(name: .tvSignedIn, object: nil) }
+            }
+            .onChange(of: isEnabled) { _, on in if !on { accountsUnlocked = false; accountPin = "" } }
+            .onChange(of: scenePhase) { _, phase in if phase == .background { accountsUnlocked = false; accountPin = "" } }
         }
     }
 
@@ -122,11 +134,25 @@ struct TVAccountView: View {
             }
             Spacer()
             if account.activeId == a.accountId { Label("Aktiv", systemImage: "checkmark.circle.fill").foregroundStyle(GT.accent) }
-            else { Button("Aktiv setzen") { Task { await account.select(a.accountId) } }.buttonStyle(TVRowStyle()) }
-            Button("Entfernen", role: .destructive) { Task { await account.remove(a.accountId) } }.buttonStyle(TVRowStyle())
+            else if !accountsLocked { Button("Aktiv setzen") { Task { await account.select(a.accountId) } }.buttonStyle(TVRowStyle()) }
+            if !accountsLocked { Button("Entfernen", role: .destructive) { Task { await account.remove(a.accountId) } }.buttonStyle(TVRowStyle()) }
         }
         .padding(20)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(TVStyle.glass))
+    }
+
+    @ViewBuilder private var accountUnlock: some View {
+        SecureField("PIN (für Anmelden, Wechseln, Entfernen)", text: $accountPin)
+        Button("Konten freigeben") {
+            // Leere Eingabe nicht als Fehlversuch zählen.
+            guard !accountPin.isEmpty else { accountPinError = "Bitte die PIN eingeben."; return }
+            Task {
+                accountPinError = await kids.verify(pin: accountPin)
+                accountsUnlocked = accountPinError == nil
+                accountPin = ""
+            }
+        }.buttonStyle(TVRowStyle())
+        if let accountPinError { Text(accountPinError).font(.subheadline).foregroundStyle(.red) }
     }
 
     @ViewBuilder private var signIn: some View {

@@ -15,6 +15,8 @@ enum FeedDiskCache {
         return page.shelves
     }
 
+    static func clear() { try? FileManager.default.removeItem(at: url) }
+
     static func save(_ page: FeedPage) {
         guard !page.shelves.isEmpty, let data = try? JSONEncoder().encode(page) else { return }
         try? data.write(to: url, options: .atomic)

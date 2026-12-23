@@ -12,6 +12,12 @@ final class AccountModel: ObservableObject {
 
     private let env = AppEnvironment.shared
     private var task: Task<Void, Never>?
+    /// Aktives Konto gewechselt: Start, Mediathek und Musik laden neu.
+    static let activeAccountChanged = Notification.Name("GuevenTube.activeAccountChanged")
+
+    deinit { task?.cancel() }
+
+    private func announceAccountChange() { FeedDiskCache.clear(); NotificationCenter.default.post(name: Self.activeAccountChanged, object: nil) }
 
     func refresh() async {
         accounts = await env.accounts.allAccounts()
@@ -50,7 +56,11 @@ final class AccountModel: ObservableObject {
             // Rückrufe einer abgebrochenen oder ersetzten Anmeldung verwerfen (sonst überschreiben sie „.idle“ bzw. speichern den Code neu).
             await flow.run(resume: resume,
                            onPending: { p in Task { @MainActor in if self?.generation == mine { Self.savePending(p) } } },
-                           report: { s in Task { @MainActor in if self?.generation == mine { self?.state = s } } })
+                           report: { s in Task { @MainActor in
+                               guard let self, self.generation == mine else { return }
+                               self.state = s
+                               if case .success = s { self.announceAccountChange() }
+                           } })
             await self?.refresh()
             if let self, self.generation == mine { self.task = nil }
         }
@@ -65,6 +75,15 @@ final class AccountModel: ObservableObject {
 
     func cancelSignIn() { task?.cancel(); task = nil; generation += 1; Self.savePending(nil); state = .idle }
 
-    func select(_ id: String?) async { _ = await env.accounts.setActive(id); await refresh() }
-    func remove(_ id: String) async { await env.accounts.remove(id); await refresh() }
+    func select(_ id: String?) async {
+        let before = activeId
+        _ = await env.accounts.setActive(id); await refresh()
+        if activeId != before { announceAccountChange() }
+    }
+
+    func remove(_ id: String) async {
+        let before = activeId
+        await env.accounts.remove(id); await refresh()
+        if activeId != before { announceAccountChange() }
+    }
 }

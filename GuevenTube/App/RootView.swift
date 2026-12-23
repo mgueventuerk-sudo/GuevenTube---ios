@@ -49,9 +49,26 @@ struct RootView: View {
         }
     }
 
-    @MainActor private static func dismissSheets() {
+    /// Rückgabe: ob überhaupt ein Blatt offen war.
+    @discardableResult @MainActor static func dismissSheets() -> Bool {
+        var dismissed = false
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-            for window in scene.windows { window.rootViewController?.dismiss(animated: false) }
+            for window in scene.windows where window.rootViewController?.presentedViewController != nil {
+                window.rootViewController?.dismiss(animated: false)
+                dismissed = true
+            }
+        }
+        return dismissed
+    }
+
+    /// Wiedergabe von außen (Link, Widget, Mitteilung): offene Blätter verdeckten sonst den Player.
+    @MainActor private func playExternal(_ item: VideoItem, startAtMs: Int64? = nil) {
+        app.channelRoute = nil
+        guard !app.showPlayer, Self.dismissSheets() else { app.play(item, startAtMs: startAtMs); return }
+        Task {
+            // Erst schließen lassen, sonst kann das Player-Cover nicht erscheinen.
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if kids.block == nil { app.play(item, startAtMs: startAtMs) }
         }
     }
 
@@ -79,6 +96,10 @@ struct RootView: View {
         .environmentObject(app)
         .environmentObject(music)
         .environmentObject(kids)
+        // Konto gewechselt: auch die gerade nicht sichtbare Musik-Startseite verwerfen.
+        .onReceive(NotificationCenter.default.publisher(for: AccountModel.activeAccountChanged)) { _ in
+            if !music.sections.isEmpty { Task { await music.loadHome() } }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { link.suspendForBackground(); WidgetBridge.refreshInBackground() } else if phase == .active { link.resumeFromBackground() }
         }
@@ -94,7 +115,7 @@ struct RootView: View {
             guard kids.block == nil else { return } // Links dürfen die Sperre nicht umgehen
             switch DeepLink.parse(url.absoluteString) {
             case .play(let id, let start)?:
-                app.play(VideoItem(videoId: id, title: id, thumbnailUrl: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"), startAtMs: start.map { Int64($0) * 1000 })
+                playExternal(VideoItem(videoId: id, title: id, thumbnailUrl: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"), startAtMs: start.map { Int64($0) * 1000 })
             case .pair(let request)?: pendingPair = request  // Jede App/Webseite kann so einen Link auslösen: erst nach Bestätigung koppeln.
             case nil: break
             }
@@ -116,13 +137,13 @@ struct RootView: View {
                 .environmentObject(app).environmentObject(music)
         }
         .onReceive(NotificationCenter.default.publisher(for: NewVideosService.openVideoNotification)) { n in
-            if let v = n.object as? VideoItem { NewVideosService.pendingVideo = nil; if kids.block == nil { app.play(v) } }
+            if let v = n.object as? VideoItem { NewVideosService.pendingVideo = nil; if kids.block == nil { playExternal(v) } }
         }
         .task {
             downloadsModel.start()
             kids.start(player: app.player); await kids.refreshPin()
             // Kaltstart per Benachrichtigung: die Meldung kam vor dem Abonnieren oben.
-            if let v = NewVideosService.pendingVideo { NewVideosService.pendingVideo = nil; if kids.block == nil { app.play(v) } }
+            if let v = NewVideosService.pendingVideo { NewVideosService.pendingVideo = nil; if kids.block == nil { playExternal(v) } }
         }
         .fullScreenCover(isPresented: $app.showPlayer) { PlayerScreen(player: app.player).environmentObject(app).environmentObject(kids)
                 .overlay { if let b = kids.block { KidsBlockView(reason: b.reason).environmentObject(kids).accessibilityAddTraits(.isModal) } } }

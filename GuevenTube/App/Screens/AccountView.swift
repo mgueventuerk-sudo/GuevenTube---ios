@@ -8,6 +8,13 @@ struct AccountView: View {
     @State private var removing: AccountCredentials?
     @ObservedObject private var gate = KidsGate.shared
     @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var kids: KidsModel
+    @State private var kidsUnlocked = false
+    @State private var pinInput = ""
+    @State private var kidsMessage: String?
+
+    /// Im Kindermodus Konten nur nach Profil-PIN anmelden, wechseln oder entfernen (wie in den Einstellungen).
+    private var accountsLocked: Bool { gate.active && kids.hasPin && !kidsUnlocked }
 
     var body: some View {
         if lockEnabled && !unlocked {
@@ -19,7 +26,7 @@ struct AccountView: View {
             }
             .task { if !unlocked { unlocked = await DeviceLock.confirm("Konto und Einstellungen öffnen") } }
         } else {
-            content.onChange(of: scenePhase) { _, p in if p == .background { unlocked = false } }
+            content.onChange(of: scenePhase) { _, p in if p == .background { unlocked = false; kidsUnlocked = false; pinInput = "" } }
                 .noticeBanner()
         }
     }
@@ -32,19 +39,32 @@ struct AccountView: View {
                     NavigationLink("Downloads") { DownloadsView() }
                     if !gate.active { NavigationLink("Fernseher (Fernbedienung)") { RemoteView() } }
                 }
-                Section("Anmeldung") { signInSection }
-                if !model.log.isEmpty {
-                    Section("Anmelde-Protokoll") {
-                        Text(model.log.joined(separator: "\n")).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                if accountsLocked {
+                    Section("Konten") {
+                        SecureField("PIN zum Ändern", text: $pinInput).keyboardType(.numberPad)
+                        Button("Entsperren") {
+                            Task {
+                                kidsMessage = await kids.verify(pin: pinInput); pinInput = ""
+                                kidsUnlocked = kidsMessage == nil
+                            }
+                        }.disabled(pinInput.count < 4)
+                        if let kidsMessage { Text(kidsMessage).foregroundStyle(.red) }
                     }
-                }
-                Section("Konten") {
-                    Button { Task { await model.select(nil) } } label: { check("Gast (ohne Konto)", model.activeId == nil) }
-                    ForEach(model.accounts, id: \.accountId) { a in
-                        Button { Task { await model.select(a.accountId) } } label: {
-                            check(a.displayName + (a.needsReauth ? " – neu anmelden" : ""), model.activeId == a.accountId)
+                } else {
+                    Section("Anmeldung") { signInSection }
+                    if !model.log.isEmpty {
+                        Section("Anmelde-Protokoll") {
+                            Text(model.log.joined(separator: "\n")).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
                         }
-                        .swipeActions { Button("Entfernen") { removing = a }.tint(.red) }
+                    }
+                    Section("Konten") {
+                        Button { Task { await model.select(nil) } } label: { check("Gast (ohne Konto)", model.activeId == nil) }
+                        ForEach(model.accounts, id: \.accountId) { a in
+                            Button { Task { await model.select(a.accountId) } } label: {
+                                check(a.displayName + (a.needsReauth ? " – neu anmelden" : ""), model.activeId == a.accountId)
+                            }
+                            .swipeActions { Button("Entfernen") { removing = a }.tint(.red) }
+                        }
                     }
                 }
             }
@@ -53,7 +73,7 @@ struct AccountView: View {
                                 titleVisibility: .visible, presenting: removing) { a in
                 Button("„\(a.displayName)“ entfernen", role: .destructive) { Task { await model.remove(a.accountId) } }
             }
-            .task { await model.refresh(); model.resumeIfPending() }
+            .task { await model.refresh(); await kids.refreshPin(); model.resumeIfPending() }
             .onChange(of: scenePhase) { _, p in if p == .active { Task { await model.refresh() }; model.resumeIfPending() } }
         }
     }

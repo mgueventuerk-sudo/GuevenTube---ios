@@ -1,5 +1,6 @@
 import Combine
 import SwiftUI
+import UIKit
 import GuevenCore
 
 /// Wer die Wiedergabe gestartet hat: Video-Bereich oder Musik-Warteschlange. Ersetzt den früheren Vergleich der Video-IDs.
@@ -41,6 +42,7 @@ final class AppModel: ObservableObject {
     /// Wird gerufen, wenn ein Titel auch nach der Wiederherstellung nicht spielt (Musik überspringt dann).
     var onUnplayable: ((VideoItem) -> Void)?
     private var failureObserver: AnyCancellable?
+    private var backgroundObserver: AnyCancellable?
     /// Läuft gerade nur der Ton (Musik oder „Nur Ton“ im Video-Player)?
     @Published private(set) var lastAudioOnly = false
 
@@ -60,6 +62,18 @@ final class AppModel: ObservableObject {
             if state == .ended { self?.playNextInQueue() }
             if case .failed = state { self?.handleFailure() }
         }
+        #if os(iOS)
+        // „Hintergrundwiedergabe“ aus: beim Sperren/Verlassen anhalten, außer Bild-in-Bild läuft.
+        backgroundObserver = NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification).sink { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !(await self.env.settings.current().backgroundPlayback) else { return }
+                // Automatisches Bild-in-Bild kann sich erst kurz nach dem Wechsel melden.
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard self.player.pictureInPictureOwner == nil, UIApplication.shared.applicationState == .background else { return }
+                self.player.pause()
+            }
+        }
+        #endif
     }
 
     /// Empfohlenes Folgevideo (erstes aus `next`, ohne bereits Gesehenes im Verlauf); scheitert still – dann bleibt das Video am Ende stehen.
@@ -73,7 +87,7 @@ final class AppModel: ObservableObject {
             let watched = await env.library.progressMap()
             guard let next = related.first(where: { watched[$0.videoId] == nil && !$0.isLive }),
                   self.current?.videoId == id, self.player.state == .ended else { return }
-            play(next)
+            play(next, showPlayer: showPlayer)
         }
     }
 
@@ -96,11 +110,11 @@ final class AppModel: ObservableObject {
     func playNextInQueue() {
         guard !queue.isEmpty else { return autoplayNext() }
         let next = queue.removeFirst(); queueRemaining = queue.count
-        play(next, keepQueue: true)
+        play(next, showPlayer: showPlayer, keepQueue: true)
     }
 
     /// - Parameter context: `nil` = Video, außer bei Wiederholung/Umschalten desselben Titels (`keepQueue`, `isRouteRetry`): dann bleibt der Kontext.
-    func play(_ item: VideoItem, audioOnly: Bool = false, showPlayer: Bool = true, keepQueue: Bool = false, startAtMs: Int64? = nil, isRouteRetry: Bool = false,
+    func play(_ requested: VideoItem, audioOnly: Bool = false, showPlayer: Bool = true, keepQueue: Bool = false, startAtMs: Int64? = nil, isRouteRetry: Bool = false,
               context newContext: PlaybackContext? = nil) {
         task?.cancel()
         if let newContext { context = newContext } else if !keepQueue && !isRouteRetry { context = .video }
@@ -112,6 +126,9 @@ final class AppModel: ObservableObject {
             autoplayAllowed = !audioOnly && !keepQueue
         }
         lastAudioOnly = audioOnly
+        // Deep-Link/Widget kennen nur die ID: gute Angaben zum selben Video nicht damit überschreiben.
+        let known = current.flatMap { $0.videoId == requested.videoId && $0.title != $0.videoId ? $0 : nil }
+        let item = requested.title == requested.videoId ? known ?? requested : requested
         if !isRouteRetry, current?.videoId != item.videoId { recoveredFor = nil }
         // Anderer Titel oder nichts Spielbares geladen: Player leeren und „lädt“ zeigen (Umschalten Bild↔Ton derselben ID läuft nahtlos weiter).
         if current?.videoId != item.videoId || needsPrepare { player.prepare(startAtMs: startAtMs ?? 0) }
@@ -136,6 +153,13 @@ final class AppModel: ObservableObject {
                     + "\nPO-Token: " + potStatus
                 try Task.checkCancellation()
                 captions = resolved.playerData.captions
+                var video = item
+                if video.title == video.videoId, let details = resolved.playerData.details, !details.title.isEmpty {
+                    video.title = details.title
+                    if video.channelName == nil, !details.author.isEmpty { video.channelName = details.author }
+                    if video.channelId == nil { video.channelId = details.channelId }
+                    current = video
+                }
                 // Datensparmodus des Geräts: höchstens 480p, außer die Einstellung ist noch strenger.
                 let cap = NetworkMonitor.shared.isConstrained ? min(settings.maxResolution?.height ?? 480, 480) : settings.maxResolution?.height
                 let plan = try PlaybackSourcePlanner.plan(resolved, maxHeight: cap, audioOnly: audioOnly)
@@ -148,14 +172,19 @@ final class AppModel: ObservableObject {
                 // Ein neueres play() darf nicht von diesem veralteten Aufruf überschrieben werden.
                 try Task.checkCancellation()
                 player.setRate(settings.defaultPlaybackSpeed)
+                #if os(iOS)
+                player.player.audiovisualBackgroundPlaybackPolicy = settings.backgroundPlayback ? .continuesIfPossible : .automatic
+                #endif
                 // Lautstärke angleichen: nur absenken (laute Titel), nie anheben, damit nichts clippt.
                 player.player.volume = PlaybackSourcePlanner.volume(loudnessDb: plan.loudnessDb, enabled: settings.loudnessNormalization)
-                player.play(plan, startAtMs: resume, info: .init(title: item.title, artist: item.channelName ?? "",
-                                              artworkUrl: URL(string: item.thumbnailUrl),
-                                              expectedDurationMs: item.durationSeconds.map { $0 * 1000 }), resolveNote: resolveNote, resolveMs: resolveMs,
+                player.play(plan, startAtMs: resume, info: .init(title: video.title, artist: video.channelName ?? "",
+                                              artworkUrl: URL(string: video.thumbnailUrl),
+                                              expectedDurationMs: video.durationSeconds.map { $0 * 1000 }), resolveNote: resolveNote, resolveMs: resolveMs,
                             audioOnly: audioOnly)
             } catch is CancellationError {
             } catch {
+                // Abgelöst: Der Fehler des alten Videos darf das neue nicht treffen.
+                guard !Task.isCancelled else { return }
                 playbackError = Self.describe(error)
                 handleFailure()
             }
@@ -196,6 +225,7 @@ final class AppModel: ObservableObject {
             return
         }
         lastReresolve = Date()
+        player.keepPause()
         let pos = player.positionMs, audioOnly = lastAudioOnly, show = showPlayer, auto = autoplayAllowed
         Task { [weak self] in
             guard let self else { return }
@@ -213,6 +243,7 @@ final class AppModel: ObservableObject {
     func setAudioOnly(_ on: Bool) {
         guard let item = current, !item.isLive, on != lastAudioOnly else { return }
         let position = player.positionMs, auto = autoplayAllowed
+        player.keepPause()
         play(item, audioOnly: on, showPlayer: showPlayer, keepQueue: true, startAtMs: position)
         autoplayAllowed = auto
     }
@@ -226,7 +257,9 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             await env.resolver.rejectRoute(videoId: item.videoId, routeLabel: routeLabel)
             guard current?.videoId == item.videoId else { return }
-            play(item, audioOnly: audioOnly, showPlayer: show, keepQueue: true, isRouteRetry: true)
+            // An der bisherigen Stelle weiter; 0 oder live: wie beim ersten Start.
+            let position = player.plan?.isLive == true ? 0 : player.positionMs
+            play(item, audioOnly: audioOnly, showPlayer: show, keepQueue: true, startAtMs: position > 0 ? position : nil, isRouteRetry: true)
         }
         return true
     }
@@ -273,8 +306,15 @@ final class AppModel: ObservableObject {
         guard force || abs(ms - lastSavedAtMs) >= 10_000 else { return }
         lastSavedAtMs = ms
         let duration = player.durationMs
-        Task { await env.library.saveProgress(videoId: item.videoId, positionMs: ms, durationMs: duration, title: item.title,
-                                              channelName: item.channelName, thumbnailUrl: item.thumbnailUrl) }
+        Task {
+            var title = item.title, channel = item.channelName
+            // Titel noch unbekannt (nur ID): vorhandene Angaben im Verlauf behalten.
+            if title == item.videoId, let old = await env.library.recentProgress(limit: .max).first(where: { $0.videoId == item.videoId }) {
+                title = old.title ?? title; channel = channel ?? old.channelName
+            }
+            await env.library.saveProgress(videoId: item.videoId, positionMs: ms, durationMs: duration, title: title,
+                                           channelName: channel, thumbnailUrl: item.thumbnailUrl)
+        }
     }
 
     private func handleSkip(_ ms: Int64) {

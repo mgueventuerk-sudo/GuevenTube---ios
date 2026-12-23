@@ -72,6 +72,32 @@ final class MusicParserTests: XCTestCase {
         XCTAssertEqual(page.continuation, "CONT2")
     }
 
+    private func row(_ id: String) -> String {
+        #"{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"\#(id)"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song"}]}}}]}}"#
+    }
+
+    private func more(_ token: String) -> String {
+        #"{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"\#(token)"}}}}"#
+    }
+
+    func testPlaylistShelfContinuationPageIsParsed() {
+        let page = MusicParser.parseSections(json(#"{"continuationContents":{"musicPlaylistShelfContinuation":{"contents":[\#(row("vid00000010"))],"continuations":[{"nextContinuationData":{"continuation":"CONT3"}}]}}}"#))
+        XCTAssertEqual(page.sections.flatMap { songs($0.items) }.map(\.videoId), ["vid00000010"])
+        XCTAssertEqual(page.continuation, "CONT3")
+    }
+
+    func testAppendContinuationItemsPageIsParsed() {
+        let page = MusicParser.parseSections(json(#"{"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[\#(row("vid00000011")),\#(row("vid00000012")),\#(more("TOK2"))]}}]}"#))
+        XCTAssertEqual(page.sections.map(\.title), [""])
+        XCTAssertEqual(page.sections.flatMap { songs($0.items) }.map(\.videoId), ["vid00000011", "vid00000012"])
+        XCTAssertEqual(page.continuation, "TOK2")
+    }
+
+    func testPlaylistShelfTokenWinsOverSuggestionsToken() {
+        let page = MusicParser.parseSections(json(#"{"secondaryContents":{"sectionListRenderer":{"contents":[{"musicPlaylistShelfRenderer":{"contents":[\#(row("vid00000013")),\#(more("SHELF"))]}}],"continuations":[{"nextContinuationData":{"continuation":"RELATED"}}]}}}"#))
+        XCTAssertEqual(page.continuation, "SHELF")
+    }
+
     func testHomeSectionsInDocumentOrderWithAllItemKinds() throws {
         let page = MusicParser.parseSections(json(home()))
         XCTAssertEqual(page.sections.map(\.title), ["Schnellauswahl", "Charts"])

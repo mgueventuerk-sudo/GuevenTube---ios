@@ -32,34 +32,54 @@ public actor KidsTimeGuard {
     public static let tickMs: Int64 = 15_000
     public static let unlockMs: Int64 = 30 * 60 * 1000
     public static let bedtimeEndHour = 7
+    /// So weit darf die Geräteuhr der durchlaufenden Uhr voraus sein (Zeitabgleich), bevor sie als vorgestellt gilt.
+    public static let clockToleranceMs: Int64 = 5 * 60 * 1000
 
     private let usage: KidsUsageStore
     private let lock: ProfileLock
     private let calendar: Calendar
     private let nowMs: @Sendable () -> Int64
+    private let monotonicMs: @Sendable () -> Int64
+    /// Geräteuhr und durchlaufende Uhr beim ersten Blick (je App-Start).
+    private var anchor: (wall: Int64, monotonic: Int64)?
     private var unlockedUntil: Int64 = 0
     /// Ein Takt nach dem anderen: sonst überschreibt ein paralleler Takt zwischen `load` und `save` die Zählung.
     private let gate = AsyncLimiter(1)
     public private(set) var block: KidsBlock?
 
     public init(usage: KidsUsageStore, profileLock: ProfileLock, calendar: Calendar = .current,
-                nowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
+                nowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
+                monotonicMs: (@Sendable () -> Int64)? = nil) {
         self.usage = usage; self.lock = profileLock; self.calendar = calendar; self.nowMs = nowMs
+        // `ContinuousClock` läuft im Ruhezustand weiter (`systemUptime` nicht: die Nacht sähe wie ein Vorstellen aus).
+        let start = ContinuousClock.now
+        self.monotonicMs = monotonicMs ?? { start.duration(to: .now).components.seconds * 1000 }
+    }
+
+    /// Geräteuhr, außer sie wurde seit dem App-Start vorgestellt: dann die Zeit, die wirklich vergangen ist.
+    private func trustedNow(_ wall: Int64) -> Int64 {
+        let monotonic = monotonicMs()
+        guard let anchor else { self.anchor = (wall, monotonic); return wall }
+        let expected = anchor.wall + (monotonic - anchor.monotonic)
+        return wall > expected + Self.clockToleranceMs ? expected : wall
     }
 
     /// Ein Takt: Nutzung zählen (nur während der Wiedergabe) und Sperre neu bewerten.
     @discardableResult
     public func tick(settings: KidsSettings, playing: Bool, at now: Int64? = nil) async -> KidsBlock? {
         await gate.acquire()
-        let now = now ?? nowMs()
-        let today = Self.dayKey(now, calendar: calendar)
+        // Ein ausdrücklich übergebenes `at` gilt unverändert; nur die Geräteuhr wird auf Vorstellen geprüft.
+        let wall: Int64, dayNow: Int64
+        if let now { wall = now; dayNow = now } else { wall = nowMs(); dayNow = trustedNow(wall) }
+        let today = Self.dayKey(dayNow, calendar: calendar)
         var state = await usage.load()
-        if state.day != today { state = (today, 0) }
+        // Nur ein späterer Tag setzt zurück: eine zurückgestellte Uhr schenkt keine neue Zeit.
+        if today > state.day { state = (today, 0) }
         if settings.kidsMode && playing { state.seconds += Self.tickMs / 1000 }
         await usage.save(day: state.day, seconds: state.seconds)
         // Zurückgestellte Uhr verlängert die Freigabe nicht: höchstens `unlockMs` ab jetzt.
-        unlockedUntil = min(unlockedUntil, now + Self.unlockMs)
-        block = Self.evaluate(settings, nowMs: now, usedSeconds: state.seconds, unlockedUntil: unlockedUntil, calendar: calendar)
+        unlockedUntil = min(unlockedUntil, wall + Self.unlockMs)
+        block = Self.evaluate(settings, nowMs: wall, usedSeconds: state.seconds, unlockedUntil: unlockedUntil, calendar: calendar)
         let result = block
         await gate.release()
         return result
@@ -67,7 +87,7 @@ public actor KidsTimeGuard {
 
     public func usedMinutesToday() async -> Int64 {
         let state = await usage.load()
-        return state.day == Self.dayKey(nowMs(), calendar: calendar) ? state.seconds / 60 : 0
+        return Self.dayKey(trustedNow(nowMs()), calendar: calendar) > state.day ? 0 : state.seconds / 60
     }
 
     /// PIN prüfen; bei Erfolg für `unlockMs` frei. Rückgabe: Fehlermeldung oder `nil`.

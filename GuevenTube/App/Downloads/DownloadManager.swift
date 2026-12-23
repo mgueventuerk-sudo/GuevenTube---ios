@@ -279,24 +279,30 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
                                 bytesPerSecond: 0, stage: needsVideo ? "Wird zusammengefügt" : "Wird gespeichert", now: Self.now())
         let ext = needsVideo ? "mp4" : "m4a"
         let name = DownloadPlanner.fileName(record.fileName ?? record.title, extension: ext)
-        let out = uniqueURL(Self.downloadsDirectory.appendingPathComponent(name))
+        let target = Self.downloadsDirectory.appendingPathComponent(name)
         do {
+            var source = audio
             if needsVideo {
                 // Erst im Zwischenordner fertigstellen, dann verschieben: keine halbe Datei in „Dateien“, wenn die App beendet wird.
                 let merged = dir.appendingPathComponent("merged.mp4")
                 try? fm.removeItem(at: merged)
                 try await merge(video: video, audio: audio, to: merged)
-                try fm.moveItem(at: merged, to: out)
-            } else { try fm.moveItem(at: audio, to: out) }
-            // Inzwischen gelöscht: keine verwaiste Datei zurücklassen.
-            guard await store.get(id) != nil else { try? fm.removeItem(at: out); try? fm.removeItem(at: dir); return true }
+                source = merged
+            }
+            // Name wählen und verschieben in einem Schritt: gleich benannte Aufträge werden parallel fertig.
+            let out = try lock.withLock { () throws -> URL in
+                let free = uniqueURL(target)
+                try fm.moveItem(at: source, to: free)
+                return free
+            }
             let size = (try? fm.attributesOfItem(atPath: out.path)[.size] as? Int64) ?? 0
             await store.setDone(id, location: out.lastPathComponent, bytes: size, now: Self.now())
+            // Inzwischen gelöscht: keine verwaiste Datei zurücklassen (erst nach `setDone` prüfen, sonst bleibt eine Lücke).
+            guard await store.get(id) != nil else { try? fm.removeItem(at: out); try? fm.removeItem(at: dir); return true }
             try? fm.removeItem(at: dir)
             if needsVideo { await saveToPhotos(out) }
             return true
         } catch {
-            try? fm.removeItem(at: out) // halb geschriebene Ausgabedatei nicht liegen lassen
             // Im Hintergrund abgebrochen: Teile behalten, „Wiederholen“ fügt nur neu zusammen statt alles neu zu laden.
             let inBackground = await MainActor.run { UIApplication.shared.applicationState == .background }
             let interrupted = inBackground || (error as? AVError)?.code == .operationInterrupted

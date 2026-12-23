@@ -116,6 +116,9 @@ struct TVIconStyle: ButtonStyle {
 @MainActor final class TVNavDepth: ObservableObject {
     static let shared = TVNavDepth()
     @Published var counts: [Int: Int] = [:]
+    /// Bitte an die sichtbare Unterseite eines Reiters, sich zu schließen (Menü-Taste aus der oberen Leiste).
+    @Published private(set) var popRequest = (tab: -1, serial: 0)
+    func pop(_ tab: Int) { popRequest = (tab, popRequest.serial + 1) }
 }
 
 private struct TVTabIdKey: EnvironmentKey { static let defaultValue = -1 }
@@ -129,10 +132,14 @@ extension EnvironmentValues {
 
 private struct TVSubpageModifier: ViewModifier {
     @Environment(\.tvTabId) private var tabId
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var depth = TVNavDepth.shared
+    @State private var visible = false
     func body(content: Content) -> some View {
         content
-            .onAppear { TVNavDepth.shared.counts[tabId, default: 0] += 1 }
-            .onDisappear { TVNavDepth.shared.counts[tabId] = max(0, TVNavDepth.shared.counts[tabId, default: 0] - 1) }
+            .onAppear { visible = true; TVNavDepth.shared.counts[tabId, default: 0] += 1 }
+            .onDisappear { visible = false; TVNavDepth.shared.counts[tabId] = max(0, TVNavDepth.shared.counts[tabId, default: 0] - 1) }
+            .onChange(of: depth.popRequest.serial) { _, _ in if visible, depth.popRequest.tab == tabId { dismiss() } }
     }
 }
 

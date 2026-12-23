@@ -5,7 +5,7 @@ import Foundation
 public enum MusicParser {
     private static let sectionKeys: Set<String> = [
         "musicCarouselShelfRenderer", "musicShelfRenderer", "musicPlaylistShelfRenderer", "musicCardShelfRenderer", "gridRenderer",
-        "musicShelfContinuation",
+        "musicShelfContinuation", "musicPlaylistShelfContinuation", "appendContinuationItemsAction",
     ]
     private static let headerKeys = [
         "musicResponsiveHeaderRenderer", "musicDetailHeaderRenderer", "musicImmersiveHeaderRenderer", "musicVisualHeaderRenderer",
@@ -19,7 +19,10 @@ public enum MusicParser {
         walk(root, 0) { key, node in
             if let s = section(key, node), !s.items.isEmpty { sections.append(s) }
         }
-        let continuation = root.findFirst("nextContinuationData").str("continuation")
+        // Die Titelliste einer Playlist geht vor: daneben können Vorschläge ein eigenes Folge-Token tragen.
+        let shelfToken = (root.findFirst("musicPlaylistShelfRenderer").arr("contents") ?? []).last?
+            .obj("continuationItemRenderer")?.findFirst("continuationCommand").str("token")
+        let continuation = shelfToken ?? root.findFirst("nextContinuationData").str("continuation")
             ?? root.findFirst("continuationCommand").str("token")
         return MusicPage(sections: sections, continuation: continuation)
     }
@@ -86,7 +89,10 @@ public enum MusicParser {
         switch element {
         case .object(let o):
             for (key, value) in o.entries {
-                if sectionKeys.contains(key), value.objectValue != nil { onSection(key, value) } else { walk(value, depth + 1, onSection) }
+                // Angehängte Folgeseiten sind nur dann selbst ein Abschnitt, wenn die Einträge direkt darin liegen.
+                let isSection = sectionKeys.contains(key) && value.objectValue != nil
+                    && (key != "appendContinuationItemsAction" || (value.arr("continuationItems") ?? []).contains { item($0) != nil })
+                if isSection { onSection(key, value) } else { walk(value, depth + 1, onSection) }
             }
         case .array(let a):
             for e in a { walk(e, depth + 1, onSection) }
@@ -104,7 +110,7 @@ public enum MusicParser {
         }
         var items: [MusicItem] = []
         if key == "musicCardShelfRenderer", let c = card(node) { items.append(c) }
-        for child in node.arr("contents") ?? node.arr("items") ?? [] {
+        for child in node.arr("contents") ?? node.arr("items") ?? node.arr("continuationItems") ?? [] {
             if let i = item(child) { items.append(i) }
         }
         var seen = Set<String>()

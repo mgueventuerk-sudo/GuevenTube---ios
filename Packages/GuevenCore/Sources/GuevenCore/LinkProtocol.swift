@@ -50,8 +50,9 @@ public struct LinkPlayerState: Codable, Equatable, Sendable {
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
         author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
         thumbnailUrl = try c.decodeIfPresent(String.self, forKey: .thumbnailUrl)
-        positionMs = try c.decodeIfPresent(Int64.self, forKey: .positionMs) ?? 0
-        durationMs = try c.decodeIfPresent(Int64.self, forKey: .durationMs) ?? 0
+        // Fremde Werte begrenzen: die Rechnung in `WatchTogether.plan` würde bei absurden Zahlen überlaufen.
+        positionMs = min(max(try c.decodeIfPresent(Int64.self, forKey: .positionMs) ?? 0, 0), LocalLibrary.maxMs)
+        durationMs = min(max(try c.decodeIfPresent(Int64.self, forKey: .durationMs) ?? 0, 0), LocalLibrary.maxMs)
         isPlaying = try c.decodeIfPresent(Bool.self, forKey: .isPlaying) ?? false
         isBuffering = try c.decodeIfPresent(Bool.self, forKey: .isBuffering) ?? false
         isLive = try c.decodeIfPresent(Bool.self, forKey: .isLive) ?? false

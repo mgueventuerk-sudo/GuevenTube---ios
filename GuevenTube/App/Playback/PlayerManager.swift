@@ -1,6 +1,7 @@
 #if canImport(AVFoundation)
 import AVFoundation
 import MediaPlayer
+import UIKit
 import Combine
 import os
 import GuevenCore
@@ -20,7 +21,11 @@ final class PlayerManager: ObservableObject {
     }
 
     let player = AVPlayer()
-    @Published private(set) var state: State = .idle
+    @Published private(set) var state: State = .idle { didSet { updateBackgroundTask() } }
+    /// Beim Titelwechsel läuft kurz kein Ton: ohne Hintergrund-Auftrag hält iOS die App bei gesperrtem Bildschirm an.
+    private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+    /// Der System-Player, der gerade Bild-in-Bild zeigt (schwach: verschwindet er, gilt PiP als beendet).
+    weak var pictureInPictureOwner: AnyObject?
     @Published private(set) var positionMs: Int64 = 0
     @Published private(set) var durationMs: Int64 = 0
     /// Dauer, die der Strom selbst meldet (ungekürzt); `durationMs` ist darauf begrenzt, wenn sie unplausibel lang ist.
@@ -51,6 +56,10 @@ final class PlayerManager: ObservableObject {
 
     init() {
         player.automaticallyWaitsToMinimizeStalling = true
+        #if os(iOS)
+        // Sonst hält iOS ein sichtbares Video beim Sperren an.
+        player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+        #endif
         // 4 Hz reicht für Fortschrittsleiste und SponsorBlock-Überspringen.
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] t in
             MainActor.assumeIsolated { self?.tick(t) }
@@ -104,6 +113,30 @@ final class PlayerManager: ObservableObject {
     deinit {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         for (command, target) in remoteTargets { command.removeTarget(target) }
+    }
+
+    private func updateBackgroundTask() {
+        // `.ended`: Autoplay holt erst noch das nächste Video.
+        if state == .loading || state == .ended {
+            guard backgroundTask == .invalid else { return }
+            backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "playback") { [weak self] in
+                MainActor.assumeIsolated { self?.endBackgroundTask() }
+            }
+        } else {
+            endBackgroundTask()
+        }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+
+    /// Vor einem Neuladen desselben Videos: Eine bestehende Pause bleibt erhalten.
+    func keepPause() {
+        guard state == .paused else { return }
+        wantsPlayback = false; prepared = true
     }
 
     // MARK: Steuerung
@@ -218,7 +251,7 @@ final class PlayerManager: ObservableObject {
                 if attempt == 0, self.player.currentItem?.loadedTimeRanges.isEmpty == false { continue }
                 self.recover(startAtMs: startAtMs, info: info,
                              error: NSError(domain: "GuevenTube", code: 1, userInfo: [NSLocalizedDescriptionKey: "Zeitüberschreitung: Das Video startet nicht."]),
-                             generation: generation)
+                             generation: generation, fromWatchdog: true)
                 return
             }
         }
@@ -228,7 +261,7 @@ final class PlayerManager: ObservableObject {
     private var diagnosedOnce = false
 
     /// Nach einem Fehler erst messen, was der Videoserver sagt (HTTP-Status), dann Notweg oder Fehleranzeige.
-    private func recover(startAtMs: Int64, info: NowPlaying?, error: Error?, generation: Int) {
+    private func recover(startAtMs: Int64, info: NowPlaying?, error: Error?, generation: Int, fromWatchdog: Bool = false) {
         guard generation == startGeneration, recoveringGeneration != generation, let failed = plan else { return }
         recoveringGeneration = generation
         let full = !diagnosedOnce
@@ -236,6 +269,12 @@ final class PlayerManager: ObservableObject {
         Task { [weak self] in
             let probes = await Self.probe(failed, full: full)
             guard let self, generation == self.startGeneration else { return }
+            // Während der Messung doch noch gestartet (nur langsames Netz): den laufenden Strom behalten.
+            if fromWatchdog, self.state != .loading, self.player.currentItem?.status == .readyToPlay {
+                self.recoveringGeneration = -1
+                if full { self.diagnosedOnce = false }
+                return
+            }
             self.diag.append(contentsOf: probes.lines)
             var reason = error
             if let bad = probes.badStatus {
@@ -478,7 +517,9 @@ final class PlayerManager: ObservableObject {
                 }
                 self.publishNowPlaying()
             case .failed:
-                self.recover(startAtMs: startAtMs, info: self.info, error: item.error, generation: generation)
+                // Nach Wiedergabebeginn gescheitert: an der aktuellen Stelle weiter (live: an der Kante).
+                let position = self.state == .loading ? startAtMs : self.plan?.isLive == true ? 0 : self.positionMs
+                self.recover(startAtMs: position, info: self.info, error: item.error, generation: generation)
             default: break
             }
         }.store(in: &itemObservers)
@@ -568,6 +609,9 @@ final class PlayerManager: ObservableObject {
             let c = MPRemoteCommandCenter.shared()
             c.nextTrackCommand.isEnabled = trackCommands != nil
             c.previousTrackCommand.isEnabled = trackCommands != nil
+            // Sind beide Arten an, zeigt iOS ±10 s statt Weiter/Zurück.
+            c.skipForwardCommand.isEnabled = trackCommands == nil
+            c.skipBackwardCommand.isEnabled = trackCommands == nil
         }
     }
 

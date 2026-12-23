@@ -14,6 +14,16 @@ final class WatchTogetherTests: XCTestCase {
         XCTAssertEqual(WatchTogether.plan(tv: tv("x", live: true), localVideoId: "v", localPositionMs: 0, localPlaying: true), [.open(videoId: "x", positionMs: 0)])
         XCTAssertEqual(WatchTogether.plan(tv: tv("x", live: true), localVideoId: "x", localPositionMs: 99, localPlaying: false), [])
     }
+    func testDecodedStateClampsAbsurdTimes() throws {
+        func decode(_ n: Int64) throws -> LinkPlayerState {
+            try JSONDecoder().decode(LinkPlayerState.self, from: Data(#"{"videoId":"x","positionMs":\#(n),"durationMs":\#(n),"isPlaying":true}"#.utf8))
+        }
+        let high = try decode(.max), low = try decode(.min)
+        XCTAssertEqual(high.positionMs, 1_000_000_000_000); XCTAssertEqual(high.durationMs, 1_000_000_000_000)
+        XCTAssertEqual(low.positionMs, 0); XCTAssertEqual(low.durationMs, 0)
+        XCTAssertFalse(WatchTogether.plan(tv: high, localVideoId: "x", localPositionMs: 0, localPlaying: true).isEmpty)
+        XCTAssertEqual(WatchTogether.plan(tv: low, localVideoId: "x", localPositionMs: 0, localPlaying: true), [])
+    }
     func testSeekOnlyBeyondTolerance() {
         XCTAssertEqual(WatchTogether.plan(tv: tv(), localVideoId: "v", localPositionMs: 12_600, localPlaying: true), [])           // genau 2000 → noch ok
         XCTAssertEqual(WatchTogether.plan(tv: tv(), localVideoId: "v", localPositionMs: 12_601, localPlaying: true), [.seekTo(positionMs: 10_600)])

@@ -6,9 +6,15 @@ struct SystemPlayer: UIViewControllerRepresentable {
     let player: AVPlayer
     /// Tippt der Nutzer im PiP-Fenster auf „Zurück“, muss der Player-Bildschirm wieder erscheinen.
     var onRestore: () -> Void = {}
+    /// Bild-in-Bild beginnt (View-Controller) oder endet (`nil`).
+    var onPictureInPicture: (AnyObject?) -> Void = { _ in }
     func makeCoordinator() -> Coordinator { Coordinator() }
     final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
         var onRestore: () -> Void = {}
+        var onPictureInPicture: (AnyObject?) -> Void = { _ in }
+        func playerViewControllerWillStartPictureInPicture(_ vc: AVPlayerViewController) { onPictureInPicture(vc) }
+        func playerViewControllerDidStopPictureInPicture(_ vc: AVPlayerViewController) { onPictureInPicture(nil) }
+        func playerViewController(_ vc: AVPlayerViewController, failedToStartPictureInPictureWithError error: Error) { onPictureInPicture(nil) }
         func playerViewController(_ vc: AVPlayerViewController,
                                   restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void) {
             onRestore(); done(true)
@@ -17,6 +23,7 @@ struct SystemPlayer: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
         context.coordinator.onRestore = onRestore
+        context.coordinator.onPictureInPicture = onPictureInPicture
         vc.delegate = context.coordinator
         vc.player = player
         vc.updatesNowPlayingInfoCenter = false  // Sperrbildschirm-Infos schreibt PlayerManager selbst
@@ -25,7 +32,9 @@ struct SystemPlayer: UIViewControllerRepresentable {
         vc.videoGravity = .resizeAspect
         return vc
     }
-    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) { context.coordinator.onRestore = onRestore }
+    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {
+        context.coordinator.onRestore = onRestore; context.coordinator.onPictureInPicture = onPictureInPicture
+    }
 }
 
 /// Bildschirm-Ausrichtung gezielt anfordern (funktioniert auch bei gesperrter Drehung per Knopf).
@@ -82,18 +91,16 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
     }
 
     var body: some View {
-        Group {
-            if isLandscape {
-                videoArea.ignoresSafeArea()
-            } else {
-                VStack(spacing: 0) {
-                    videoArea
-                        .aspectRatio(16 / 9, contentMode: .fit)
-                        .background(Color.black.ignoresSafeArea(edges: .top))
-                    details
-                }
+        // `videoArea` bleibt beim Drehen an derselben Stelle im Baum, sonst startet der eingebettete Player bei 0.
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                videoArea
+                    .frame(width: geo.size.width, height: isLandscape ? geo.size.height : geo.size.width * 9 / 16)
+                    .background(Color.black.ignoresSafeArea(edges: .top))
+                if !isLandscape { details }
             }
         }
+        .ignoresSafeArea(edges: isLandscape ? .all : [])
         .background(isLandscape ? Color.black : GT.background)
     }
 
@@ -268,7 +275,7 @@ struct PlayerScreen: View {
                         surface: {
                             if kids.block != nil { Color.black }  // Sperre: nichts darunter weiterlaufen lassen
                             else if useEmbedded { EmbeddedYouTubeView(videoId: v.videoId) }
-                            else if app.lastAudioOnly { AudioOnlySurface(url: v.thumbnailUrl, player: player) } else { SystemPlayer(player: player.player, onRestore: { app.showPlayer = true }) }
+                            else if app.lastAudioOnly { AudioOnlySurface(url: v.thumbnailUrl, player: player) } else { SystemPlayer(player: player.player, onRestore: { app.showPlayer = true }, onPictureInPicture: { player.pictureInPictureOwner = $0 }) }
                         },
                         playlistMenu: {
                             AddToPlaylistMenu(video: v) { ChipLabel(title: "Playlist", systemImage: "text.badge.plus") }

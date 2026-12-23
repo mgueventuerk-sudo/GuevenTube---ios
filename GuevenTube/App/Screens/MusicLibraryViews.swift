@@ -79,7 +79,7 @@ struct MusicPlaylistsView: View {
         }
         .alert("Umbenennen", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $renameText)
-            Button("Speichern") { Task { await rename() } }
+            Button("Speichern") { if let p = renaming { Task { await rename(p) } } }
             Button("Abbrechen", role: .cancel) { renaming = nil }
         }
         .task { await reload() }
@@ -94,8 +94,8 @@ struct MusicPlaylistsView: View {
         await reload()
     }
 
-    private func rename() async {
-        guard let p = renaming else { return }
+    // Die Liste als Parameter: der Alert setzt `renaming` schon zurück, bevor der Task läuft.
+    private func rename(_ p: LocalPlaylistWithCount) async {
         let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
         renaming = nil
         guard !name.isEmpty else { return }

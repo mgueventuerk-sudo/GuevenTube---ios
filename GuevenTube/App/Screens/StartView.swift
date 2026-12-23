@@ -39,6 +39,10 @@ struct StartView: View {
             .navigationTitle("Start")
             .modeToolbar()
             .refreshable { await load() }
+            .onReceive(NotificationCenter.default.publisher(for: AccountModel.activeAccountChanged)) { _ in
+                shelves = []; continuation = nil
+                Task { await load() }
+            }
             .task {
                 guard shelves.isEmpty else { return }
                 // Zuletzt gesehene Startseite sofort zeigen (Lesen abseits des Hauptthreads), dann aktualisieren.
@@ -76,15 +80,18 @@ struct StartView: View {
 
     private func load() async {
         generation += 1; loadingMore = false; moreFailed = false
-        loading = true; defer { loading = false }
+        let gen = generation
+        loading = true; defer { if gen == generation { loading = false } }
         do {
             let json = try await app.env.innerTube.browse(browseId: "default")
             let page = InnerTubeParser.parseFeed(json, defaultShelfTitle: "Empfohlen")
+            guard gen == generation else { return }
             shelves = page.shelves; continuation = page.continuation
             let toSave = page
             Task.detached { FeedDiskCache.save(toSave) }
             error = page.shelves.isEmpty ? "Keine Videos erhalten." : nil
         } catch {
+            guard gen == generation else { return }
             self.error = GTError.text(error)
         }
     }

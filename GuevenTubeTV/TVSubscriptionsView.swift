@@ -8,6 +8,9 @@ struct TVSubscriptionsView: View {
     @EnvironmentObject var app: AppModel
     @Environment(\.tvSelectTab) private var selectTab
     @Environment(\.tvAccountId) private var accountId
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var wasInBackground = false
+    @State private var accountChannels: [Row] = []
     @State private var loadedFor: String?
     @State private var channels: [Row] = []
     @State private var feed: [VideoItem] = []
@@ -31,14 +34,33 @@ struct TVSubscriptionsView: View {
         NavigationStack {
             HStack(alignment: .top, spacing: 0) {
                 sidebar.frame(width: 440).focusSection()
+                    // Von rechts zurück: auf dem gewählten Kanal landen, sonst wechselt die Liste.
+                    .defaultFocus($focused, selected ?? Self.allId, priority: .userInitiated)
                 content.frame(maxWidth: .infinity, alignment: .topLeading).focusSection()
             }
+            // Seitenleiste + drei Spalten sind breiter als die Safe-Area; die eigenen 60-pt-Ränder bleiben.
+            .ignoresSafeArea(.container, edges: .horizontal)
             .overlay { if loading && channels.isEmpty && feed.isEmpty { ProgressView() } }
             .task(id: accountId) {
                 guard let accountId else { return }
-                if let loadedFor, loadedFor != accountId { channels = []; feed = []; channelVideos = [:]; selected = nil; note = nil; channelNote = nil }
+                if let loadedFor, loadedFor != accountId { channels = []; accountChannels = []; feed = []; channelVideos = [:]; selected = nil; note = nil; channelNote = nil }
                 loadedFor = accountId
+                // Vor dem Laden anmelden, damit keine Änderung verloren geht (Abo auf der Kanalseite).
+                let updates = await library.updates()
                 await load()
+                for await _ in updates { await mergeChannels() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { wasInBackground = true }
+                else if phase == .active, wasInBackground {
+                    wasInBackground = false
+                    guard loadedFor != nil else { return }
+                    Task {
+                        channelVideos = [:]
+                        await load()
+                        if let id = selected { await show(id) }
+                    }
+                }
             }
             // Wie bei YouTube folgt die Videoliste dem Fokus; die kurze Pause verhindert Anfragen beim Durchblättern.
             .task(id: focused) {
@@ -93,6 +115,13 @@ struct TVSubscriptionsView: View {
                         if selected == nil, note?.hasPrefix("Nicht angemeldet") == true {
                             Button { selectTab(4) } label: { Label("Zum Konto", systemImage: "person.crop.circle").padding(.horizontal, 8) }
                                 .buttonStyle(TVRowStyle())
+                        } else {
+                            Button {
+                                Task {
+                                    if let id = selected { channelVideos[id] = nil; await show(id) } else { await load() }
+                                }
+                            } label: { Label("Erneut laden", systemImage: "arrow.clockwise").padding(.horizontal, 8) }
+                                .buttonStyle(TVRowStyle())
                         }
                     }
                 }
@@ -118,23 +147,32 @@ struct TVSubscriptionsView: View {
         } catch { if selected == id { channelNote = GTError.text(error) } }
     }
 
+    /// Konto- und lokale Abos ohne Doppelte; auch nach Änderungen an den lokalen Abos.
+    private func mergeChannels() async {
+        let local = await library.subscriptions().map { Row(channelId: $0.channelId, name: $0.name, avatarUrl: $0.avatarUrl, isNew: false) }
+        var seen = Set<String>()
+        channels = (accountChannels + local).filter { seen.insert($0.channelId).inserted }
+        if let id = selected, !seen.contains(id) { selected = nil }
+    }
+
     private func load() async {
         loading = true; defer { loading = false }
-        let local = await library.subscriptions().map { Row(channelId: $0.channelId, name: $0.name, avatarUrl: $0.avatarUrl, isNew: false) }
-        channels = local
+        let owner = loadedFor
+        await mergeChannels()
         guard await app.env.innerTube.hasAccount() else {
+            accountChannels = []
+            await mergeChannels()
             note = "Nicht angemeldet. Unter Konto anmelden, um deine Abos und ihre neuen Videos zu sehen."; return
         }
         do {
             let json = try await app.env.innerTube.browse(browseId: InnerTubeService.browseSubscriptions)
-            guard !Task.isCancelled else { return }
-            let account = InnerTubeParser.parseSubscriptionChannels(json).map { Row(channelId: $0.channelId, name: $0.name, avatarUrl: $0.avatarUrl, isNew: $0.hasNewContent) }
-            var seen = Set<String>()
-            channels = (account + local).filter { seen.insert($0.channelId).inserted }
+            guard !Task.isCancelled, owner == loadedFor else { return }
+            accountChannels = InnerTubeParser.parseSubscriptionChannels(json).map { Row(channelId: $0.channelId, name: $0.name, avatarUrl: $0.avatarUrl, isNew: $0.hasNewContent) }
+            await mergeChannels()
             feed = InnerTubeParser.parseFeed(json, defaultShelfTitle: "Neue Videos").shelves.flatMap(\.items)
             if channels.isEmpty { note = "Keine Abos im Konto gefunden." }
             else if feed.isEmpty { note = "Neue Videos konnten nicht geladen werden (Kanäle links sind abrufbar)." }
             else { note = nil }
-        } catch { if !Task.isCancelled { note = GTError.text(error) } }
+        } catch { if !Task.isCancelled, owner == loadedFor { note = GTError.text(error) } }
     }
 }

@@ -291,6 +291,35 @@ final class KidsTimeTests: XCTestCase {
         XCTAssertNotNil(after, "höchstens `unlockMs` Freigabe, auch bei zurückgestellter Uhr")
     }
 
+    func testClockSetBackDoesNotResetDailyLimit() async {
+        let guardian = KidsTimeGuard(usage: InMemoryKidsUsageStore(), profileLock: ProfileLock(store: FakeLockStore(), iterations: 1),
+                                     calendar: cal, nowMs: { 0 })
+        let s = KidsSettings(kidsMode: true, kidsDailyLimitMinutes: 1)
+        for _ in 0..<4 { await guardian.tick(settings: s, playing: true, at: ms(2026, 11, 18, 15)) }
+        let back = await guardian.tick(settings: s, playing: false, at: ms(2026, 11, 17, 15))
+        XCTAssertNotNil(back)
+        let again = await guardian.tick(settings: s, playing: false, at: ms(2026, 11, 18, 15))
+        XCTAssertNotNil(again, "Uhr wieder richtig: Zähler bleibt")
+    }
+
+    func testClockSetForwardDoesNotResetDailyLimit() async {
+        let start = ms(2026, 11, 18, 15)
+        let wall = MutableClock(start), steady = MutableClock(0)
+        let guardian = KidsTimeGuard(usage: InMemoryKidsUsageStore(), profileLock: ProfileLock(store: FakeLockStore(), iterations: 1),
+                                     calendar: cal, nowMs: { wall.now }, monotonicMs: { steady.now })
+        let s = KidsSettings(kidsMode: true, kidsDailyLimitMinutes: 1)
+        for _ in 0..<4 { await guardian.tick(settings: s, playing: true) }
+        let day: Int64 = 24 * 60 * 60 * 1000
+        wall.now = start + day                    // nur die Geräteuhr springt
+        let forward = await guardian.tick(settings: s, playing: false)
+        XCTAssertNotNil(forward)
+        let used = await guardian.usedMinutesToday()
+        XCTAssertEqual(used, 1)
+        steady.now = day                          // der Tag ist wirklich vergangen
+        let nextDay = await guardian.tick(settings: s, playing: false)
+        XCTAssertNil(nextDay)
+    }
+
     func testConcurrentTicksDoNotLoseUsage() async {
         let day = ms(2026, 11, 18, 15)
         let guardian = KidsTimeGuard(usage: InMemoryKidsUsageStore(), profileLock: ProfileLock(store: FakeLockStore(), iterations: 1),

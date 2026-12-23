@@ -33,7 +33,7 @@ struct ContinueWidgetView: View {
                 if let url = entry.snapshot.url(for: e) {
                     Link(destination: url) {
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(e.title).font(.caption).lineLimit(2)
+                            Text(e.title).font(.caption).lineLimit(1)
                             if let c = e.channelName { Text(c).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
                         }
                     }

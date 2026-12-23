@@ -98,7 +98,10 @@ struct EmbeddedYouTubeView: UIViewRepresentable {
         guard context.coordinator.loaded != videoId, let id = Optional(videoId.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }), !id.isEmpty,
               let url = URL(string: "https://www.youtube.com/embed/\(id)?playsinline=1&autoplay=1&rel=0") else { return }
         context.coordinator.loaded = videoId
-        web.load(URLRequest(url: url))
+        // Ohne Referer verweigert YouTube die Einbettung (Fehler 153).
+        var request = URLRequest(url: url)
+        request.setValue("https://de.gueventube.app/", forHTTPHeaderField: "Referer")
+        web.load(request)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }

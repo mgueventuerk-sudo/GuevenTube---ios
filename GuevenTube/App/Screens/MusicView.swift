@@ -137,14 +137,40 @@ extension View {
     /// iOS 26.1+: Mini-Player als System-Zubehör über der Reiterleiste (verschwindet mit `isEnabled`, schrumpft mit der Leiste).
     @ViewBuilder func tabMiniPlayer(visible: Bool) -> some View {
         #if os(iOS) && compiler(>=6.2)
-        if #available(iOS 26.1, *) { tabViewBottomAccessory(isEnabled: visible) { MiniPlayer() } } else { self }
+        if #available(iOS 26.1, *) { tabViewBottomAccessory(isEnabled: visible) { AccessoryMiniPlayer() } } else { self }
         #else
         self
         #endif
     }
 }
 
+/// Darstellung der Mini-Leiste: eigene schwebende Fläche, oder im System-Zubehör (ohne eigenes Glas), dort auch einzeilig.
+enum MiniPlayerStyle { case floating, accessory, inline }
+
+private extension View {
+    /// Fläche und Abstände nur für die schwebende Leiste; das System-Zubehör bringt beides selbst mit.
+    @ViewBuilder func miniChrome(_ style: MiniPlayerStyle) -> some View {
+        if style == .floating {
+            clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .glassSurface(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .padding(.horizontal, 10).padding(.bottom, 4)
+        } else {
+            self
+        }
+    }
+}
+
+#if os(iOS) && compiler(>=6.2)
+@available(iOS 26.0, *)
+private struct AccessoryMiniPlayer: View {
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+
+    var body: some View { MiniPlayer(style: placement == .inline ? .inline : .accessory) }
+}
+#endif
+
 struct MiniPlayer: View {
+    var style = MiniPlayerStyle.floating
     @EnvironmentObject var music: MusicModel
     @EnvironmentObject var app: AppModel
     @State private var showFull = false
@@ -153,9 +179,9 @@ struct MiniPlayer: View {
         Group {
             if let song = music.queue.current, app.isMusicPlayback(of: song.videoId) {
                 // Der Player ist ein eigenes ObservableObject: nur so zeichnet sich die Leiste bei Zustandswechseln neu.
-                MiniPlayerBar(song: song, player: app.player) { showFull = true }
+                MiniPlayerBar(song: song, player: app.player, style: style) { showFull = true }
             } else if let v = app.current, !app.showPlayer {
-                VideoMiniBar(video: v, player: app.player)
+                VideoMiniBar(video: v, player: app.player, style: style)
             }
         }
         .sheet(isPresented: $showFull) {
@@ -170,36 +196,43 @@ private struct VideoMiniBar: View {
     let video: VideoItem
     @ObservedObject var player: PlayerManager
     @EnvironmentObject var app: AppModel
+    let style: MiniPlayerStyle
 
-    init(video: VideoItem, player: PlayerManager) { self.video = video; self._player = ObservedObject(wrappedValue: player) }
+    init(video: VideoItem, player: PlayerManager, style: MiniPlayerStyle) {
+        self.video = video; self._player = ObservedObject(wrappedValue: player); self.style = style
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            ProgressView(value: min(1, Double(player.positionMs) / Double(max(1, player.durationMs))))
-                .tint(GT.accent).scaleEffect(x: 1, y: 0.5)
+            if style == .floating {
+                ProgressView(value: min(1, Double(player.positionMs) / Double(max(1, player.durationMs))))
+                    .tint(GT.accent).scaleEffect(x: 1, y: 0.5)
+            }
             HStack(spacing: 4) {
                 Button { app.showPlayer = true } label: {
                     HStack(spacing: 10) {
-                        AsyncImage(url: URL(string: video.thumbnailUrl)) { $0.resizable().scaledToFill() } placeholder: { GT.surface }
-                            .frame(width: 64, height: 36).clipShape(RoundedRectangle(cornerRadius: 6))
+                        if style != .inline {
+                            AsyncImage(url: URL(string: video.thumbnailUrl)) { $0.resizable().scaledToFill() } placeholder: { GT.surface }
+                                .frame(width: 64, height: 36).clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
                         VStack(alignment: .leading) {
                             Text(video.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            Text(video.channelName ?? "").font(.caption).foregroundStyle(GT.secondaryText).lineLimit(1)
+                            if style != .inline { Text(video.channelName ?? "").font(.caption).foregroundStyle(GT.secondaryText).lineLimit(1) }
                         }
                         Spacer(minLength: 0)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("Player öffnen")
                 Button { player.toggle() } label: { PlayPauseIcon(state: player.state).font(.title2).frame(width: 44, height: 44) }
                     .accessibilityLabel(player.state == .playing ? "Pause" : "Abspielen")
-                Button { app.closePlayer() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
-                    .accessibilityLabel("Wiedergabe beenden")
+                if style != .inline {
+                    Button { app.closePlayer() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
+                        .accessibilityLabel("Wiedergabe beenden")
+                }
             }
-            .padding(.horizontal, 12).padding(.vertical, 6)
+            .padding(.horizontal, 12).padding(.vertical, style == .floating ? 6 : 0)
         }
         .tint(GT.accent)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .glassSurface(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .padding(.horizontal, 10).padding(.bottom, 4)
+        .miniChrome(style)
         .swipeToClose { app.closePlayer() }
     }
 }
@@ -209,40 +242,44 @@ private struct MiniPlayerBar: View {
     @ObservedObject var player: PlayerManager
     @EnvironmentObject var music: MusicModel
     @EnvironmentObject var app: AppModel
+    let style: MiniPlayerStyle
     let onOpen: () -> Void
 
-    init(song: MusicSong, player: PlayerManager, onOpen: @escaping () -> Void) {
-        self.song = song; self._player = ObservedObject(wrappedValue: player); self.onOpen = onOpen
+    init(song: MusicSong, player: PlayerManager, style: MiniPlayerStyle, onOpen: @escaping () -> Void) {
+        self.song = song; self._player = ObservedObject(wrappedValue: player); self.style = style; self.onOpen = onOpen
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            ProgressView(value: min(1, Double(player.positionMs) / Double(max(1, player.durationMs))))
-                .tint(GT.accent).scaleEffect(x: 1, y: 0.5)
+            if style == .floating {
+                ProgressView(value: min(1, Double(player.positionMs) / Double(max(1, player.durationMs))))
+                    .tint(GT.accent).scaleEffect(x: 1, y: 0.5)
+            }
             HStack(spacing: 4) {
                 Button(action: onOpen) {
                     HStack(spacing: 10) {
-                        AsyncImage(url: URL(string: song.thumbnailUrl ?? "")) { $0.resizable().scaledToFill() } placeholder: { GT.surface }
-                            .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 6))
+                        if style != .inline {
+                            AsyncImage(url: URL(string: song.thumbnailUrl ?? "")) { $0.resizable().scaledToFill() } placeholder: { GT.surface }
+                                .frame(width: style == .floating ? 44 : 32, height: style == .floating ? 44 : 32)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
                         VStack(alignment: .leading) {
                             Text(song.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            Text(song.artists ?? "").font(.caption).foregroundStyle(GT.secondaryText).lineLimit(1)
+                            if style != .inline { Text(song.artists ?? "").font(.caption).foregroundStyle(GT.secondaryText).lineLimit(1) }
                         }
                         Spacer(minLength: 0)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("Player öffnen")
-                control("backward.fill", "Vorheriger Titel") { music.previous() }
+                if style != .inline { control("backward.fill", "Vorheriger Titel") { music.previous() } }
                 Button { player.toggle() } label: { PlayPauseIcon(state: player.state).font(.title2).frame(width: 44, height: 44) }
                     .accessibilityLabel(player.state == .playing ? "Pause" : "Abspielen")
-                control("forward.fill", "Nächster Titel") { music.next() }
-                control("xmark", "Wiedergabe beenden") { app.closePlayer() }
+                if style != .inline { control("forward.fill", "Nächster Titel") { music.next() } }
+                if style != .inline { control("xmark", "Wiedergabe beenden") { app.closePlayer() } }
             }
-            .padding(.horizontal, 12).padding(.vertical, 6)
+            .padding(.horizontal, 12).padding(.vertical, style == .floating ? 6 : 0)
         }
         .tint(GT.accent)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .glassSurface(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .padding(.horizontal, 10).padding(.bottom, 4)
+        .miniChrome(style)
         .swipeToClose { app.closePlayer() }
     }
 

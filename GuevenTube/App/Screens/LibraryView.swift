@@ -62,6 +62,7 @@ struct LibraryView: View {
             .modeToolbar(picker: false)
             .task { await reload() }
             .refreshable { await reload() }
+            .onReceive(NotificationCenter.default.publisher(for: AccountModel.activeAccountChanged)) { _ in Task { await reload() } }
             .onChange(of: app.showPlayer) { _, shown in if !shown { Task { await reload() } } }
         }
     }

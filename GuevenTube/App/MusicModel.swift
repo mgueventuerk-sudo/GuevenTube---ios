@@ -324,9 +324,17 @@ final class MusicModel: ObservableObject {
     func cycleRepeat() { queue.cycleRepeat() }
 
     /// „Als Nächstes spielen“: reiht vor den kommenden Titeln ein; ohne laufende Musik startet der Titel sofort.
-    func playNext(_ song: MusicSong) { run(queue.playNext(song, using: &rng)) }
+    func playNext(_ song: MusicSong) {
+        guard app.isMusicPlayback(of: queue.current?.videoId) else { return startNow(song) }
+        run(queue.playNext(song, using: &rng))
+    }
     /// „Zur Warteschlange hinzufügen“: ans Ende; ohne laufende Musik startet der Titel sofort.
-    func enqueue(_ song: MusicSong) { run(queue.enqueue(song, using: &rng)) }
+    func enqueue(_ song: MusicSong) {
+        guard app.isMusicPlayback(of: queue.current?.videoId) else { return startNow(song) }
+        run(queue.enqueue(song, using: &rng))
+    }
+    /// Die alte Warteschlange bleibt nach dem Beenden stehen: ohne laufende Musik neu beginnen.
+    private func startNow(_ song: MusicSong) { run(queue.play([song], radio: false, using: &rng)) }
     func jumpToQueue(_ index: Int) { run(queue.jumpTo(index)) }
     func removeFromQueue(at index: Int) { queue.remove(at: index) }
     /// Ziehen in der Liste (`onMove`): [destination] ist die Einfügeposition vor dem Entfernen.
@@ -398,6 +406,8 @@ final class MusicModel: ObservableObject {
             let json = try await musicCall("next", [("videoId", .string(seed)), ("playlistId", .string("RDAMVM\(seed)")),
                                                     ("isAudioOnly", .bool(true))])
             let songs = MusicParser.parseQueue(json).songs
+            // Inzwischen beendet, Video gestartet oder anderer Titel: nicht mehr die Wiedergabe übernehmen.
+            if startWhenLoaded, !(app.isMusicPlayback(of: seed) && queue.current?.videoId == seed) { return }
             let result = queue.applyRadio(songs, startWhenLoaded: startWhenLoaded, using: &rng)
             if let song = result.effect.play { start(song) }
         } catch { self.error = GTError.text(error) }

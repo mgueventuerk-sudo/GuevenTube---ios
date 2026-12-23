@@ -116,6 +116,7 @@ struct TVLocalPlaylistView: View {
     @Environment(\.dismiss) private var dismiss
     let playlistId: Int64
     @State private var songs: [MusicSong] = []
+    @State private var confirmDelete = false
     private let library = AppEnvironment.shared.library
 
     var body: some View {
@@ -123,7 +124,11 @@ struct TVLocalPlaylistView: View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     Button { music.play(songs, index: 0) } label: { Label("Alle abspielen", systemImage: "play.fill").padding(10) }.disabled(songs.isEmpty)
-                    Button("Playlist löschen", role: .destructive) { Task { await library.deletePlaylist(playlistId); await music.reloadPlaylists(); dismiss() } }
+                    Button("Playlist löschen", role: .destructive) { confirmDelete = true }
+                        .confirmationDialog("Playlist wirklich löschen?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                            Button("Löschen", role: .destructive) { Task { await library.deletePlaylist(playlistId); await music.reloadPlaylists(); dismiss() } }
+                            Button("Abbrechen", role: .cancel) {}
+                        }
                 }
                 if songs.isEmpty { Text("Leer. Auf einem Song lange drücken → „Zu Playlist“.").foregroundStyle(.secondary) }
                 ForEach(Array(songs.enumerated()), id: \.offset) { i, s in

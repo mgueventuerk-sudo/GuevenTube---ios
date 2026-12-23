@@ -41,6 +41,8 @@ struct TVMusicView: View {
             .overlay { if music.loading && music.sections.isEmpty { ProgressView() } }
             .onChange(of: query) { _, new in if new.isEmpty, !music.searchQuery.isEmpty { Task { await music.loadHome() } } }
             .navigationDestination(for: MusicCollection.self) { TVMusicDetailView(collection: $0) }
+            // Nach einem Weltwechsel ist die Ansicht neu, die Suche im Modell aber noch aktiv: Feld wieder füllen.
+            .onAppear { if query.isEmpty { query = music.searchQuery } }
             .task { if music.sections.isEmpty { await music.loadHome() } }
         }
         .environment(\.tvOpenCollection) { path.append($0) }

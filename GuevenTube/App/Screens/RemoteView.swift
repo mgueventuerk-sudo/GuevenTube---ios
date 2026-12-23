@@ -58,7 +58,7 @@ struct RemoteView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Bitte am Fernseher bestätigen: \(n)")
                     Text(code).font(.system(size: 34, weight: .bold, design: .monospaced))
-                    Text("Der Code muss auf beiden Geräten gleich sein.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Der Code muss auf beiden Geräten gleich sein. Danach hier bestätigen.").font(.footnote).foregroundStyle(.secondary)
                 }
             case .connected(_, let n):
                 HStack { Label(n, systemImage: "tv"); Spacer(); Button("Trennen") { link.disconnect() } }

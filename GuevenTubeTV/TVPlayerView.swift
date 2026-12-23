@@ -54,7 +54,8 @@ struct TVPlayerView: View {
         ZStack {
             TVBackdrop()
             if isMusic { TVNowPlayingView(player: player) }
-            else {
+            // Im Fehlerfall ohne Videoansicht: Sie füllt den Bildschirm und behielte den Fokus, die Tasten wären nicht anwählbar.
+            else if failureText == nil {
                 TVAVPlayer(player: player, skipTitle: app.skipPrompt.map { "\($0.category.displayName) überspringen" }, onSkip: { app.skipPrompted() }).ignoresSafeArea()
             }
             if let e = failureText {
@@ -142,7 +143,7 @@ struct TVNowPlayingView: View {
         let song = music.queue.current
         HStack(alignment: .top, spacing: 60) {
             VStack(spacing: 24) {
-                TVThumb(url: MusicCover.hiRes(song?.thumbnailUrl), aspect: 1).frame(width: 560, height: 560)
+                TVThumb(url: MusicCover.hiRes(song?.thumbnailUrl), aspect: 1).frame(width: 420, height: 420)
                 Text(song?.title ?? "").font(.title2.bold()).lineLimit(2).multilineTextAlignment(.center)
                 Text(song?.artists ?? "").font(.title3).foregroundStyle(.secondary).lineLimit(1)
                 TVNowProgress(player: player)

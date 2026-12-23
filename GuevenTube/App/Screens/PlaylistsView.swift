@@ -55,7 +55,7 @@ struct PlaylistsView: View {
         }
         .alert("Umbenennen", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $renameText)
-            Button("Speichern") { Task { await rename() } }
+            Button("Speichern") { if let p = renaming { Task { await rename(p) } } }
             Button("Abbrechen", role: .cancel) { renaming = nil }
         }
         .task { await reload() }
@@ -74,8 +74,8 @@ struct PlaylistsView: View {
         await reload()
     }
 
-    private func rename() async {
-        guard let p = renaming else { return }
+    // Die Liste als Parameter: der Alert setzt `renaming` schon zurück, bevor der Task läuft.
+    private func rename(_ p: LocalPlaylistWithCount) async {
         let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
         renaming = nil
         guard !name.isEmpty else { return }
@@ -152,9 +152,10 @@ struct AddToPlaylistMenu<MenuLabel: View>: View {
             }
         } label: { label }
         .frame(minHeight: GT.Metric.touch)
-        .onAppear {
-            Task { lists = await library.playlists().filter { !LocalLibrary.reservedNames.contains($0.name) && !$0.isMusic } }
-            Task { await loadAccountLists() }
+        .task(id: video.videoId) {
+            accountLists = nil
+            await loadLists()
+            await loadAccountLists()
         }
         .alert("Neue Konto-Playlist", isPresented: $newAccountList) {
             TextField("Name", text: $newName)
@@ -180,6 +181,7 @@ struct AddToPlaylistMenu<MenuLabel: View>: View {
                     // Gleichnamige Musik-Playlist: das Video nicht dort ablegen.
                     if await library.playlists().contains(where: { $0.name == name && $0.isMusic }) { localError = "Es gibt schon eine Musik-Playlist mit diesem Namen."; return }
                     let id = await library.playlistId(named: name); await library.add(video, to: id)
+                    await loadLists()
                 }
             }
             Button("Abbrechen", role: .cancel) {}
@@ -187,6 +189,10 @@ struct AddToPlaylistMenu<MenuLabel: View>: View {
         .alert("Playlist", isPresented: Binding(get: { localError != nil }, set: { if !$0 { localError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(localError ?? "") }
+    }
+
+    private func loadLists() async {
+        lists = await library.playlists().filter { !LocalLibrary.reservedNames.contains($0.name) && !$0.isMusic }
     }
 
     private func loadAccountLists() async {

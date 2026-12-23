@@ -12,7 +12,10 @@ extension EnvironmentValues {
         set { self[TVAccountIdKey.self] = newValue }
     }
 }
-extension Notification.Name { static let tvAccountChanged = Notification.Name("GuevenTube.tvAccountChanged") }
+extension Notification.Name {
+    static let tvAccountChanged = Notification.Name("GuevenTube.tvAccountChanged")
+    static let tvSignedIn = Notification.Name("GuevenTube.tvSignedIn")
+}
 
 /// Fokusziele der oberen Leisten.
 enum TVTopFocus: Hashable { case world(String), tab(Int) }
@@ -42,6 +45,8 @@ struct TVTopBars: View {
             }
             .frame(maxWidth: .infinity)
             .focusSection()
+            // Von oben oder unten in die Reiterzeile: auf dem aktiven Reiter landen, nicht auf dem räumlich nächsten.
+            .defaultFocus(focus, TVTopFocus.tab(tab), priority: .userInitiated)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 24).padding(.bottom, 8)
@@ -99,10 +104,17 @@ struct TVRootView: View {
     /// Wechselt den Inhalt erst, wenn der Fokus kurz auf einem Reiter ruht: Ein Wisch über die Leiste lädt sonst jeden Reiter.
     @State private var focusTask: Task<Void, Never>?
     @State private var accountId: String?
+    /// Zählt abgeschlossene Anmeldungen: auch eine erneute Anmeldung desselben Kontos lädt die Reiter neu.
+    @State private var logins = 0
+    private var reloadId: String? { accountId.map { "\($0)#\(logins)" } }
 
     private var exitAction: (() -> Void)? {
         if kids.block != nil { return nil }
-        if navDepth.counts[tab, default: 0] > 0 || (topFocus != nil && tab == 0) { return nil }
+        if navDepth.counts[tab, default: 0] > 0 {
+            // Fokus im Inhalt: das System schließt die Unterseite. Aus der oberen Leiste erreicht die Taste den Stapel nicht.
+            return topFocus == nil ? nil : { navDepth.pop(tab) }
+        }
+        if topFocus != nil && tab == 0 { return nil }
         return { if topFocus == nil { topFocus = .tab(tab) } else { tab = 0; topFocus = .tab(0) } }
     }
 
@@ -151,11 +163,12 @@ struct TVRootView: View {
         }
         .onChange(of: tab) { _, new in visited.insert(new) }
         .environment(\.tvSelectTab, { tab = $0 })
-        .environment(\.tvAccountId, accountId)
+        .environment(\.tvAccountId, reloadId)
         .task { await refreshAccount() }
         .onReceive(NotificationCenter.default.publisher(for: .tvAccountChanged)) { _ in Task { await refreshAccount() } }
         // Die Musik-Startseite liegt im Modell und ist kontoabhängig.
-        .onChange(of: accountId) { old, _ in if old != nil, !music.sections.isEmpty { Task { await music.loadHome() } } }
+        .onReceive(NotificationCenter.default.publisher(for: .tvSignedIn)) { _ in Task { await refreshAccount(); logins += 1 } }
+        .onChange(of: reloadId) { old, _ in if old != nil, !music.sections.isEmpty { Task { await music.loadHome() } } }
         .environmentObject(app)
         .environmentObject(music)
         .background(TVBackdrop())

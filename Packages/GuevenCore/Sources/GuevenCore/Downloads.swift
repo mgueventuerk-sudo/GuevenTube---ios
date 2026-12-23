@@ -213,7 +213,9 @@ public actor DownloadRepository {
     public func delete(_ record: DownloadRecord) async {
         // Immer abbrechen: Der übergebene Stand kann veraltet sein (z. B. Neuversuch läuft schon).
         await scheduler.cancel(downloadId: record.id)
-        if let loc = record.fileLocation { await removeFile(loc) }
+        // Der Auftrag kann seit dem übergebenen Stand fertig geworden sein: aktuellen Dateinamen nehmen.
+        let location = (await store.get(record.id))?.fileLocation ?? record.fileLocation
+        if let location { await removeFile(location) }
         await store.delete(record.id)
     }
 
