@@ -39,6 +39,13 @@ struct SettingsView: View {
                 Toggle("Abos zuerst", isOn: binding(\.homeSubscriptionsFirst))
                 NavigationLink("Ausgeblendet") { HiddenContentView() }
             }
+            Section("Darstellung") {
+                Picker("Erscheinungsbild", selection: binding(\.mobileTheme)) {
+                    Text("System").tag("SYSTEM"); Text("Dunkel").tag("DARK")
+                    if model.settings.mobileTheme == "BLACK" { Text("Schwarz (dunkel)").tag("BLACK") }
+                }
+                NavigationLink("Wochenbericht") { WeeklyReportView() }
+            }
             Section("SponsorBlock") {
                 Toggle("Aktiv", isOn: binding(\.sponsorBlockEnabled))
                 if model.settings.sponsorBlockEnabled {
@@ -76,6 +83,8 @@ struct SettingsView: View {
                 Text(DeviceLock.isAvailable ? "Face ID, Touch ID oder Geräte-Code" : "Erst einen Geräte-Code in iOS einrichten")
             }
             kidsSection
+            if loaded && !model.settings.kidsMode { BackupSection { await model.load() } }
+            if loaded && !model.settings.kidsMode { Section("Downloads") { NavigationLink("Download-Automatik") { DownloadAutomationView() } } }
             Section("Titel") { Toggle("DeArrow (bessere Titel und Vorschaubilder)", isOn: binding(\.deArrowEnabled)) }
             // Build = Nummer des CI-Laufs: damit lässt sich erkennen, ob die neueste Version installiert ist.
             Section("App") {
@@ -126,6 +135,8 @@ struct SettingsView: View {
                 // Ohne PIN lässt sich der Modus nicht einschalten – sonst könnte ihn jeder sofort wieder ausschalten.
                 Toggle("Kindermodus", isOn: binding(\.kidsMode)).disabled(!kids.hasPin && !model.settings.kidsMode)
                 if model.settings.kidsMode {
+                    Toggle("Nur Freigegebenes", isOn: binding(\.kidsAllowedOnly))
+                    NavigationLink("Freigaben") { KidsAllowlistView() }
                     Picker("Tageslimit", selection: binding(\.kidsDailyLimitMinutes)) {
                         Text("Aus").tag(0)
                         ForEach([30, 60, 90, 120, 180], id: \.self) { Text("\($0) Min.").tag($0) }

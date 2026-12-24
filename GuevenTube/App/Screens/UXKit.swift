@@ -28,7 +28,7 @@ struct NoticeBanner: View {
                 Image(systemName: "arrow.down.circle.fill").foregroundStyle(GT.accent)
                 Text(t).font(.footnote).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                Button { center.dismiss() } label: { Image(systemName: "xmark").font(.footnote.weight(.bold)).frame(width: 32, height: 32) }
+                Button { center.dismiss() } label: { Image(systemName: "xmark").font(.footnote.weight(.bold)).frame(width: GT.Metric.touch, height: GT.Metric.touch) }
                     .accessibilityLabel("Hinweis schließen")
             }
             .padding(.horizontal, 14).padding(.vertical, 10)

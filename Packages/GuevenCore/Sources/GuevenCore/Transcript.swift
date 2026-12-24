@@ -4,7 +4,9 @@ import Foundation
 public struct TranscriptLine: Equatable, Hashable, Sendable {
     public var startMs: Int64
     public var text: String
-    public init(startMs: Int64, text: String) { self.startMs = startMs; self.text = text }
+    /// Anzeigedauer; 0, wenn unbekannt.
+    public var durationMs: Int64
+    public init(startMs: Int64, text: String, durationMs: Int64 = 0) { self.startMs = startMs; self.text = text; self.durationMs = durationMs }
 }
 
 /// Transkript aus den Untertiteln: „Suche im Video“ findet Begriffe und springt zur Stelle (Port von TranscriptRepository.kt).
@@ -39,6 +41,13 @@ public enum Transcript {
         return Array(lines.filter { $0.text.range(of: needle, options: .caseInsensitive) != nil }.prefix(maxResults))
     }
 
+    /// Untertitel an der Stelle [ms]: die zuletzt begonnene Zeile, solange ihre Dauer läuft (ohne Angabe 5 s).
+    public static func cue(_ lines: [TranscriptLine], at ms: Int64) -> String? {
+        guard let line = lines.last(where: { $0.startMs <= ms }),
+              ms - line.startMs < (line.durationMs > 0 ? line.durationMs : 5_000) else { return nil }
+        return line.text
+    }
+
     /// Nur sichere Zugriffe: unerwartete Typen führen zu „überspringen“, nie zum Absturz.
     public static func parseJson3(_ body: String) -> [TranscriptLine] {
         guard let root = try? JSONParser.parse(body), root.objectValue != nil, let events = root.arr("events") else { return [] }
@@ -50,7 +59,7 @@ public enum Transcript {
                 return ""
             }.joined()
             let text = joined.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-            return text.isEmpty ? nil : TranscriptLine(startMs: start, text: text)
+            return text.isEmpty ? nil : TranscriptLine(startMs: start, text: text, durationMs: min(max(event.long("dDurationMs") ?? 0, 0), 3_600_000))
         }
     }
 }

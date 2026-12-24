@@ -9,6 +9,8 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var pendingPair: PairRequest?
     @State private var showOfflineDownloads = false
+    @State private var theme = "SYSTEM"
+    @ObservedObject private var gate = KidsGate.shared
     @ObservedObject private var notices = NoticeCenter.shared
     @ObservedObject private var net = NetworkMonitor.shared
     @StateObject private var router = TabRouter()
@@ -73,6 +75,16 @@ struct RootView: View {
         }
     }
 
+    /// Kindermodus „Nur Freigegebenes“: fängt jeden Weg zur Wiedergabe ab (Link, Mitteilung, Fernsteuerung, Warteschlange, Musik).
+    private func enforceAllowlist() {
+        Task {
+            let settings = await app.env.settings.current()
+            guard let item = app.current, !settings.kidsAllows(item) else { return }
+            app.closePlayer()
+            NoticeCenter.shared.show("Im Kindermodus nicht freigegeben.")
+        }
+    }
+
     var body: some View {
         tabs
         .tabBarMinimizesOnScroll()
@@ -95,11 +107,16 @@ struct RootView: View {
         }
         .onChange(of: net.firstStatusOffline) { _, off in if off == true { router.tab = 2 } }
         .tint(GT.accent)
+        .preferredColorScheme(theme == "SYSTEM" ? nil : .dark)
+        .onChange(of: app.current?.videoId) { _, _ in enforceAllowlist() }
+        .onChange(of: gate.restriction) { _, _ in enforceAllowlist() }
+        .task { for await s in await app.env.settings.updates() { theme = s.mobileTheme } }
         .tabMiniPlayer(visible: showsMiniPlayer)
         // Nach `tabMiniPlayer`, damit auch das System-Zubehör die Objekte bekommt.
         .environmentObject(app)
         .environmentObject(music)
         .environmentObject(kids)
+        .handlesShortcuts(app: app, music: music, kids: kids, router: router)
         // Konto gewechselt: auch die gerade nicht sichtbare Musik-Startseite verwerfen.
         .onReceive(NotificationCenter.default.publisher(for: AccountModel.activeAccountChanged)) { _ in
             if !music.sections.isEmpty { Task { await music.loadHome() } }
@@ -145,6 +162,7 @@ struct RootView: View {
         }
         .task {
             downloadsModel.start()
+            WatchStatsStore.shared.start(app: app)
             kids.start(player: app.player); await kids.refreshPin()
             // Kaltstart per Benachrichtigung: die Meldung kam vor dem Abonnieren oben.
             if let v = NewVideosService.pendingVideo { NewVideosService.pendingVideo = nil; if kids.block == nil { playExternal(v) } }

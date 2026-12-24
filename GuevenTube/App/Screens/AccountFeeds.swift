@@ -68,21 +68,35 @@ struct SubscriptionsView: View {
     @EnvironmentObject var app: AppModel
     @State private var channels: [SubscribedChannel] = []
     @State private var localChannels: [LocalSubscription] = []
+    @ObservedObject private var groups = ChannelGroupsStore.shared
+    /// Gewählte Gruppe; `nil` = alle.
+    @State private var group: String?
+    /// Kanal, für den gerade eine neue Gruppe benannt wird.
+    @State private var newGroupChannel: String?
+    @State private var newGroupName = ""
     @State private var loading = false
     @State private var error: String?
 
     var body: some View {
         List {
-            if !localChannels.isEmpty {
+            if !groups.content.groups.isEmpty {
+                Picker("Gruppe", selection: $group) {
+                    Text("Alle").tag(String?.none)
+                    ForEach(groups.content.groups, id: \.name) { Text($0.name).tag(String?.some($0.name)) }
+                }
+                if let group { Button("Gruppe „\(group)“ löschen", role: .destructive) { groups.change { $0.delete(group) }; self.group = nil } }
+            }
+            if !localChannels.filter({ inGroup($0.channelId) }).isEmpty {
                 Section("Auf diesem Gerät") {
-                    ForEach(localChannels, id: \.channelId) { c in
+                    ForEach(localChannels.filter { inGroup($0.channelId) }, id: \.channelId) { c in
                         Button { app.channelRoute = ChannelRef(channelId: c.channelId, name: c.name, avatarUrl: c.avatarUrl) } label: { Text(c.name) }.buttonStyle(.plain)
+                            .contextMenu { groupMenu(c.channelId) }
                             .swipeActions { Button("Entfernen", role: .destructive) { Task { await AppEnvironment.shared.library.unsubscribe(c.channelId); await loadLocal() } } }
                     }
                 }
             }
             if let error { Text(error).font(.subheadline).foregroundStyle(GT.secondaryText) }
-            ForEach(channels, id: \.channelId) { c in
+            ForEach(channels.filter { inGroup($0.channelId) }, id: \.channelId) { c in
                 Button { app.channelRoute = ChannelRef(channelId: c.channelId, name: c.name, avatarUrl: c.avatarUrl) } label: { HStack(spacing: 12) {
                     AsyncImage(url: c.avatarUrl.flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: { Color.gray.opacity(0.2) }
                         .frame(width: 40, height: 40).clipShape(Circle())
@@ -90,7 +104,18 @@ struct SubscriptionsView: View {
                     Spacer()
                     if c.hasNewContent { Circle().fill(.blue).frame(width: 8, height: 8).accessibilityLabel("Neue Inhalte") }
                 } }.buttonStyle(.plain)
+                    .contextMenu { groupMenu(c.channelId) }
             }
+        }
+        .alert("Neue Gruppe", isPresented: Binding(get: { newGroupChannel != nil }, set: { if !$0 { newGroupChannel = nil } })) {
+            TextField("Name", text: $newGroupName)
+            Button("Anlegen") {
+                if let id = newGroupChannel {
+                    let name = newGroupName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !groups.content.contains(id, in: name) { groups.change { $0.toggle(id, in: name) } }
+                }
+            }
+            Button("Abbrechen", role: .cancel) {}
         }
         .gtList()
         .overlay {
@@ -103,6 +128,21 @@ struct SubscriptionsView: View {
         .navigationTitle("Abos")
         .refreshable { await load() }
         .task { await loadLocal(); if channels.isEmpty { await load() } }
+    }
+
+    private func inGroup(_ channelId: String) -> Bool {
+        // Gelöschte oder leer gewordene Gruppe: wieder alle zeigen.
+        guard let group, groups.content.groups.contains(where: { $0.name == group }) else { return true }
+        return groups.content.contains(channelId, in: group)
+    }
+
+    @ViewBuilder private func groupMenu(_ channelId: String) -> some View {
+        ForEach(groups.content.groups, id: \.name) { g in
+            Button { groups.change { $0.toggle(channelId, in: g.name) } } label: {
+                Label(g.name, systemImage: groups.content.contains(channelId, in: g.name) ? "checkmark" : "folder")
+            }
+        }
+        Button("Neue Gruppe …", systemImage: "folder.badge.plus") { newGroupName = ""; newGroupChannel = channelId }
     }
 
     private func loadLocal() async { localChannels = await AppEnvironment.shared.library.subscriptions() }

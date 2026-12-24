@@ -36,6 +36,14 @@ struct TVAccountView: View {
                             Text(settings.settings.kidsMode ? "An" : "Aus").foregroundStyle(settings.settings.kidsMode ? GT.accent : .secondary)
                         }.padding(20)
                     }.buttonStyle(TVRowStyle())
+                    toggleRow("Nur Freigegebenes", on: settings.settings.kidsAllowedOnly) { on in guarded(turningOn: on) { settings.change { $0.kidsAllowedOnly = on } } }
+                    if accountsLocked {
+                        Text("Freigaben ändern: zuerst oben mit der PIN freigeben.").font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        NavigationLink { TVKidsAllowlistView() } label: {
+                            Label("Freigaben verwalten", systemImage: "checklist").padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                        }.buttonStyle(TVRowStyle())
+                    }
                     // Menü-Stil statt eigener Auswahlseite: die wäre keine `tvSubpage`, und die Menü-Taste spränge in die Reiterleiste.
                     menuRow("Tageslimit") {
                         Picker("Tageslimit", selection: Binding(get: { settings.settings.kidsDailyLimitMinutes }, set: { v in guarded(turningOn: false) { settings.change { $0.kidsDailyLimitMinutes = v } } })) {
@@ -156,7 +164,7 @@ struct TVAccountView: View {
     }
 
     @ViewBuilder private var accountUnlock: some View {
-        SecureField("PIN (für Anmelden, Wechseln, Entfernen)", text: $accountPin)
+        SecureField("PIN (für Konten und Freigaben)", text: $accountPin)
         Button("Konten freigeben") {
             // Leere Eingabe nicht als Fehlversuch zählen.
             guard !accountPin.isEmpty else { accountPinError = "Bitte die PIN eingeben."; return }

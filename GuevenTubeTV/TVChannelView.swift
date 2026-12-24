@@ -9,6 +9,8 @@ struct TVChannelView: View {
     @State private var error: String?
     @State private var subscribed = false
     private let library = AppEnvironment.shared.library
+    @ObservedObject private var gate = TVKidsGate.shared
+    private var blocked: Bool { gate.restriction.map { !$0.allowsChannel(channel.channelId) } ?? false }
 
     var body: some View {
         ScrollView {
@@ -22,8 +24,13 @@ struct TVChannelView: View {
                     Button("Schließen") { app.channelRoute = nil }
                 }
                 .padding(.horizontal, 80).padding(.top, 40)
-                if let error { Text(error).foregroundStyle(.secondary).tvPage() }
-                ForEach(Array(shelves.enumerated()), id: \.offset) { _, s in TVShelfRow(title: s.title, items: s.items) }
+                if blocked { Text("Dieser Kanal ist im Kindermodus nicht freigegeben.").foregroundStyle(.secondary).tvPage() }
+                else {
+                    if let error { Text(error).foregroundStyle(.secondary).tvPage() }
+                    ForEach(Array(shelves.enumerated()), id: \.offset) { _, s in
+                        TVShelfRow(title: s.title, items: gate.restriction?.videos(s.items, fromChannel: channel.channelId) ?? s.items)
+                    }
+                }
             }
         }
         // fullScreenCover ist auf tvOS durchsichtig: ohne eigenen Hintergrund scheint die Seite darunter (Abos, Leiste) durch.

@@ -1,12 +1,16 @@
 import SwiftUI
 import AVFoundation
 import UserNotifications
+import GuevenCore
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         NewVideosService.register()
         UNUserNotificationCenter.current().delegate = self
-        Task { if await AppEnvironment.shared.settings.current().newVideoNotifications { NewVideosService.schedule() } }
+        Task {
+            let notify = await AppEnvironment.shared.settings.current().newVideoNotifications
+            if notify || DownloadAutomation.load(AppEnvironment.shared.values).autoDownload { NewVideosService.schedule() }
+        }
         return true
     }
 
@@ -36,7 +40,11 @@ struct GuevenTubeApp: App {
                 // würden Wiederaufnahme und Vorbereitungen sonst die knappe Zeit verbrauchen.
                 guard phase == .active, !warmedUp else { return }
                 warmedUp = true
-                Task { await AppEnvironment.shared.downloads.resumePending() }
+                Task {
+                    await AppEnvironment.shared.downloads.resumePending()
+                    await DownloadAutomationService.cleanUp()
+                    await DownloadAutomationService.loadNewVideos()
+                }
                 // Der PO-Token-Generator braucht ein Fenster: kurz nach dem Start im Hintergrund vorbauen.
                 Task { try? await Task.sleep(nanoseconds: 2_000_000_000); await AppEnvironment.shared.poTokens.warmUp() }
                 // Player-Skript laden und analysieren, bevor das erste Video startet.

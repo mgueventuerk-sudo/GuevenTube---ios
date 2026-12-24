@@ -19,7 +19,7 @@ struct AccountView: View {
     var body: some View {
         if lockEnabled && !unlocked {
             VStack(spacing: 16) {
-                Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(.secondary)
+                Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(.secondary).accessibilityHidden(true)
                 Text("Konto und Einstellungen sind gesperrt")
                 Button("Entsperren") { Task { unlocked = await DeviceLock.confirm("Konto und Einstellungen öffnen") } }
                     .buttonStyle(.borderedProminent)

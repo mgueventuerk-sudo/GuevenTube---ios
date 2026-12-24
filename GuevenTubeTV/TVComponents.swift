@@ -49,17 +49,21 @@ struct TVVideoCard: View {
 struct TVShelfRow: View {
     let title: String
     let items: [VideoItem]
+    @ObservedObject private var gate = TVKidsGate.shared
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(title).tvSection().padding(.leading, 80)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 40) {
-                    ForEach(items, id: \.videoId) { TVVideoCard(item: $0) }
+        let shown = gate.restriction?.filter(items) ?? items
+        if !shown.isEmpty {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(title).tvSection().padding(.leading, 80)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 40) {
+                        ForEach(shown, id: \.videoId) { TVVideoCard(item: $0) }
+                    }
+                    .padding(.horizontal, 80).padding(.vertical, 30)
                 }
-                .padding(.horizontal, 80).padding(.vertical, 30)
             }
+            .focusSection()
         }
-        .focusSection()
     }
 }
 

@@ -25,10 +25,16 @@ struct TVSubscriptionsView: View {
 
     private struct Row: Hashable { let channelId: String; let name: String; let avatarUrl: String?; let isNew: Bool }
 
+    @ObservedObject private var gate = TVKidsGate.shared
+
     private var visible: [VideoItem] {
         var seen = Set<String>()
-        return (selected.map { channelVideos[$0] ?? [] } ?? feed).filter { seen.insert($0.videoId).inserted }
+        var items = selected.map { channelVideos[$0] ?? [] } ?? feed
+        if let allow = gate.restriction { items = selected.map { allow.videos(items, fromChannel: $0) } ?? allow.filter(items) }
+        return items.filter { seen.insert($0.videoId).inserted }
     }
+
+    private var shownChannels: [Row] { gate.restriction.map { allow in channels.filter { allow.allowsChannel($0.channelId) } } ?? channels }
 
     var body: some View {
         NavigationStack {
@@ -83,7 +89,7 @@ struct TVSubscriptionsView: View {
                     }.padding(.horizontal, 14).padding(.vertical, 8)
                 }
                 .buttonStyle(TVRowStyle()).focused($focused, equals: Self.allId)
-                ForEach(channels, id: \.channelId) { c in
+                ForEach(shownChannels, id: \.channelId) { c in
                     Button { app.channelRoute = ChannelRef(channelId: c.channelId, name: c.name, avatarUrl: c.avatarUrl) } label: { row(c) }
                         .buttonStyle(TVRowStyle()).focused($focused, equals: c.channelId)
                         .accessibilityLabel(c.name)

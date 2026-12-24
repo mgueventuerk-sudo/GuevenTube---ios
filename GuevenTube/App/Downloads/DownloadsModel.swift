@@ -33,7 +33,7 @@ final class DownloadsModel: ObservableObject {
 
     /// Mehrere Videos (z. B. eine ganze Playlist). Was schon geladen wird oder fertig ist, wird nicht doppelt eingereiht.
     func enqueue(_ videos: [VideoItem], quality: DownloadQuality) {
-        enqueue(videos.map { DownloadRequestItem(videoId: $0.videoId, title: $0.title, channelName: $0.channelName, thumbnailUrl: $0.thumbnailUrl) }, quality: quality)
+        enqueue(videos.map { DownloadRequestItem(videoId: $0.videoId, title: $0.title, channelName: $0.channelName, thumbnailUrl: $0.thumbnailUrl, channelId: $0.channelId) }, quality: quality)
     }
 
     /// Musik: immer nur Ton.
@@ -68,7 +68,8 @@ final class DownloadsModel: ObservableObject {
         Task {
             do {
                 let page = InnerTubeParser.parseFeed(try await innerTube.browse(browseId: channelId), defaultShelfTitle: "Videos")
-                let items = page.shelves.flatMap(\.items).filter { !$0.isLive }
+                // Kacheln der Kanalseite nennen den Kanal oft nicht.
+                let items = page.shelves.flatMap(\.items).filter { !$0.isLive }.map { v in var v = v; v.channelId = v.channelId ?? channelId; return v }
                 if items.isEmpty { notice = "Keine Videos gefunden." } else { enqueue(items, quality: quality) }
             } catch { notice = GTError.text(error) }
         }

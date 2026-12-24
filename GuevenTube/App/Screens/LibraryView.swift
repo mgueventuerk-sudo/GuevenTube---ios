@@ -11,6 +11,7 @@ struct LibraryView: View {
     @State private var signedIn = false
     @State private var loaded = false
     @State private var path: [Target] = []
+    @ObservedObject private var gate = KidsGate.shared
     private let library = AppEnvironment.shared.library
 
     /// Kacheln sind Buttons mit Pfad statt `NavigationLink`: Mehrere Links in einer Listenzeile lösen sonst alle den letzten aus (immer „Verlauf“).
@@ -61,6 +62,7 @@ struct LibraryView: View {
             .navigationTitle("Mediathek")
             .modeToolbar(picker: false)
             .task { await reload() }
+            .onChange(of: gate.restriction) { _, _ in Task { await reload() } }
             .refreshable { await reload() }
             .onReceive(NotificationCenter.default.publisher(for: AccountModel.activeAccountChanged)) { _ in Task { await reload() } }
             .onChange(of: app.showPlayer) { _, shown in if !shown { Task { await reload() } } }
@@ -88,8 +90,9 @@ struct LibraryView: View {
 
     private func reload() async {
         signedIn = await app.env.innerTube.hasAccount()
-        continueWatching = await library.continueWatching()
-        watchLater = await library.watchLaterItems()
+        let settings = await app.env.settings.current()
+        continueWatching = await library.continueWatching().filter(settings.kidsAllows)
+        watchLater = await library.watchLaterItems().filter(settings.kidsAllows)
         loaded = true
     }
 }

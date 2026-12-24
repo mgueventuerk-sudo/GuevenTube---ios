@@ -16,7 +16,21 @@ struct ChannelView: View {
     @StateObject private var downloads = DownloadsModel()
     private let library = AppEnvironment.shared.library
 
+    private var blocked: Bool { gate.restriction.map { !$0.allowsChannel(channel.channelId) } ?? false }
+
+    /// Im Kindermodus „Nur Freigegebenes“ nur Videos, die dann auch spielen dürfen.
+    private func allowed(_ items: [VideoItem]) -> [VideoItem] { gate.restriction?.videos(items, fromChannel: channel.channelId) ?? items }
+
     var body: some View {
+        if blocked {
+            ContentUnavailableView("Nicht freigegeben", systemImage: "lock")
+                .navigationTitle(channel.name)
+        } else {
+            list
+        }
+    }
+
+    private var list: some View {
         List {
             // Abonnieren steht im Inhalt, nicht in der Leiste: Dort sitzt im Sheet schon „Fertig“.
             HStack {
@@ -38,7 +52,7 @@ struct ChannelView: View {
             if let error { Text(error).font(.subheadline).foregroundStyle(GT.secondaryText).listRowBackground(GT.background) }
             ForEach(Array(shelves.enumerated()), id: \.offset) { _, shelf in
                 Section(shelf.title) {
-                    ForEach(shelf.items, id: \.videoId) { v in
+                    ForEach(allowed(shelf.items), id: \.videoId) { v in
                         VideoRow(item: v, style: .card, onPlay: { Task { await open(v) } })
                     }
                 }

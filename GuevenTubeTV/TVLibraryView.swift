@@ -14,6 +14,8 @@ struct TVLibraryView: View {
     @State private var subsNote: String?
     @State private var history: [VideoItem] = []
     private let library = AppEnvironment.shared.library
+    @ObservedObject private var gate = TVKidsGate.shared
+    private var shownSubs: [SubRow] { gate.restriction.map { allow in allSubs.filter { allow.allowsChannel($0.channelId) } } ?? allSubs }
 
     var body: some View {
         NavigationStack {
@@ -22,12 +24,12 @@ struct TVLibraryView: View {
                     if !continueWatching.isEmpty { TVShelfRow(title: "Weiterschauen", items: continueWatching) }
                     if !watchLater.isEmpty { TVShelfRow(title: "Später ansehen", items: watchLater) }
                     Text("Abos").tvSection().padding(.leading, 80)
-                    if allSubs.isEmpty {
+                    if shownSubs.isEmpty {
                         Text(subsNote ?? "Keine Abos gefunden. Kanal öffnen → Abonnieren.").foregroundStyle(.secondary).padding(.horizontal, 80)
                     } else {
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(spacing: 30) {
-                                ForEach(allSubs, id: \.channelId) { c in
+                                ForEach(shownSubs, id: \.channelId) { c in
                                     Button { app.channelRoute = ChannelRef(channelId: c.channelId, name: c.name, avatarUrl: c.avatarUrl) } label: {
                                         HStack(spacing: 10) {
                                             Text(c.name).font(.callout.weight(.semibold)).lineLimit(1)
@@ -39,7 +41,7 @@ struct TVLibraryView: View {
                         }
                     }
                     if !history.isEmpty { TVShelfRow(title: "Verlauf (YouTube)", items: history) }
-                    if !music.favorites.isEmpty {
+                    if gate.restriction == nil, !music.favorites.isEmpty {
                         Text("Lieblingssongs").tvSection().padding(.leading, 80)
                         VStack(spacing: 12) {
                             ForEach(Array(music.favorites.enumerated()), id: \.offset) { i, s in
@@ -47,6 +49,8 @@ struct TVLibraryView: View {
                             }
                         }.tvPage()
                     }
+                    // Musik hat keine Freigaben: im Kindermodus „Nur Freigegebenes“ ausgeblendet.
+                    if gate.restriction == nil {
                     Text("Musik-Playlists").tvSection().padding(.leading, 80)
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(music.playlists, id: \.id) { p in
@@ -58,6 +62,7 @@ struct TVLibraryView: View {
                             Label("Neue Playlist", systemImage: "plus").padding(10)
                         }
                     }.padding(.horizontal, 80)
+                    }
                     if continueWatching.isEmpty && watchLater.isEmpty && allSubs.isEmpty && music.favorites.isEmpty && music.playlists.isEmpty {
                         Text("Noch nichts gespeichert. Auf Karten lange drücken: „Später ansehen“.").foregroundStyle(.secondary).tvPage()
                     }

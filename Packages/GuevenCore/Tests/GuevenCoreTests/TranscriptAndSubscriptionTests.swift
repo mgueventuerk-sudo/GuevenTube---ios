@@ -7,6 +7,16 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(Transcript.parseJson3(body), [TranscriptLine(startMs: 1200, text: "Hallo Welt"), TranscriptLine(startMs: 5000, text: "zweite Zeile")])
     }
 
+    func testCueFollowsDurationAndNewerLineWins() {
+        let lines = Transcript.parseJson3(#"{"events":[{"tStartMs":1000,"dDurationMs":3000,"segs":[{"utf8":"eins"}]},{"tStartMs":2000,"dDurationMs":1000,"segs":[{"utf8":"zwei"}]},{"tStartMs":10000,"segs":[{"utf8":"drei"}]}]}"#)
+        XCTAssertNil(Transcript.cue(lines, at: 999))
+        XCTAssertEqual(Transcript.cue(lines, at: 1000), "eins")
+        XCTAssertEqual(Transcript.cue(lines, at: 2500), "zwei")
+        XCTAssertNil(Transcript.cue(lines, at: 3000))
+        XCTAssertEqual(Transcript.cue(lines, at: 14999), "drei")
+        XCTAssertNil(Transcript.cue(lines, at: 15000))
+    }
+
     func testBrokenOrUnexpectedShapesNeverCrash() {
         XCTAssertEqual(Transcript.parseJson3("[]"), [])
         XCTAssertEqual(Transcript.parseJson3("kein json"), [])

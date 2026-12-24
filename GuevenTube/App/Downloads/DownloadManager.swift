@@ -91,11 +91,14 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
                 fullResponses = fullResponses.filter { !$0.hasPrefix("\(downloadId)|") }
             }
             try? fm.removeItem(at: staging(downloadId)) // Reste eines früheren Versuchs nicht mit neuen Teilen mischen
-            if let v = formats.videoFormat { try start(v, role: "video", id: downloadId, ua: playback.userAgent) }
-            try start(formats.audioFormat, role: "audio", id: downloadId, ua: playback.userAgent)
+            let wifiOnly = record.wifiOnly == true
+            if let v = formats.videoFormat { try start(v, role: "video", id: downloadId, ua: playback.userAgent, wifiOnly: wifiOnly) }
+            try start(formats.audioFormat, role: "audio", id: downloadId, ua: playback.userAgent, wifiOnly: wifiOnly)
             await store.setProgress(downloadId, percent: 0, downloadedBytes: 0, totalBytes: nil, bytesPerSecond: 0,
-                                    stage: formats.videoFormat == nil ? "Ton wird geladen" : "Bild und Ton werden geladen", now: Self.now())
+                                    stage: (formats.videoFormat == nil ? "Ton wird geladen" : "Bild und Ton werden geladen") + (wifiOnly ? " (nur WLAN)" : ""), now: Self.now())
         } catch {
+            // Hintergrundzeit abgelaufen: wartend lassen, `resumePending` holt es beim nächsten Start nach.
+            if Task.isCancelled { await store.setStatus(downloadId, .queued, now: Self.now()); return }
             await fail(downloadId, (error as? PlaybackUnavailableError)?.message ?? error.localizedDescription)
         }
     }
@@ -118,9 +121,14 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
         for task in await session.allTasks where info(task)?.id == id { task.cancel() }
     }
 
-    private func start(_ format: StreamFormat, role: String, id: Int64, ua: String) throws {
+    private func start(_ format: StreamFormat, role: String, id: Int64, ua: String, wifiOnly: Bool) throws {
         guard let s = format.url, let url = URL(string: s) else { throw DownloadStartError.noURL }
         var req = URLRequest(url: url)
+        if wifiOnly {
+            req.allowsCellularAccess = false
+            req.allowsExpensiveNetworkAccess = false   // persönlicher Hotspot
+            req.allowsConstrainedNetworkAccess = false // Datensparmodus
+        }
         req.setValue(ua, forHTTPHeaderField: "User-Agent")
         // Origin/Referer wie bei der Wiedergabe: Der Videoserver nahm Anfragen ohne sie teils nicht an.
         req.setValue(HTTPConstants.youtubeOrigin, forHTTPHeaderField: "Origin")

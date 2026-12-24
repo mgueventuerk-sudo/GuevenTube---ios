@@ -1,4 +1,5 @@
 import SwiftUI
+import GuevenCore
 
 /// Kindermodus für Zeilen und Menüs (Teilen, Laden, Fernseher): ohne `environmentObject`, weil diese auch in Blättern ohne `KidsModel` liegen.
 /// Geändert wird der Modus nur in `SettingsView`, die den Wert hier sofort nachzieht.
@@ -6,5 +7,11 @@ import SwiftUI
 final class KidsGate: ObservableObject {
     static let shared = KidsGate()
     @Published var active = false
-    private init() { Task { active = await AppEnvironment.shared.settings.current().kidsMode } }
+    /// „Nur Freigegebenes“; `nil` = keine Einschränkung.
+    @Published private(set) var restriction: KidsAllowlist?
+    private init() {
+        Task {
+            for await s in await AppEnvironment.shared.settings.updates() { active = s.kidsMode; restriction = s.kidsRestriction }
+        }
+    }
 }

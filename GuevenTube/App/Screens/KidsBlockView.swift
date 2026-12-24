@@ -10,7 +10,7 @@ struct KidsBlockView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "moon.zzz.fill").font(.system(size: 56))
+            Image(systemName: "moon.zzz.fill").font(.system(size: 56)).accessibilityHidden(true)
             Text(reason).multilineTextAlignment(.center).font(.headline)
             SecureField("PIN", text: $pin).keyboardType(.numberPad).roundedInputField().frame(maxWidth: 200)
             if let error { Text(error).font(.subheadline).foregroundStyle(GT.secondaryText).font(.footnote) }

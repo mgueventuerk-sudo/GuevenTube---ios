@@ -77,6 +77,7 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
     var diagnostics: String? = nil
     var pathLabel: String? = nil
     var chapters: [Chapter] = []
+    var captions: [CaptionTrack] = []
     /// Für Kapitel und Schlaf-Timer; `nil` in den CI-Bildern.
     var player: PlayerManager? = nil
     let surface: Surface
@@ -86,11 +87,11 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
 
     init(isLandscape: Bool, safeInsets: EdgeInsets = EdgeInsets(), video: VideoItem, hasCaptions: Bool, qualityText: String?, errorText: String?, isLoading: Bool,
          skipLabel: String?, actions: PlayerActions, related: [VideoItem] = [], audioOnly: Bool = false, diagnostics: String? = nil, pathLabel: String? = nil,
-         chapters: [Chapter] = [], player: PlayerManager? = nil,
+         chapters: [Chapter] = [], captions: [CaptionTrack] = [], player: PlayerManager? = nil,
          @ViewBuilder surface: () -> Surface, @ViewBuilder playlistMenu: () -> Playlist, @ViewBuilder downloadMenu: () -> Download) {
         self.isLandscape = isLandscape; self.safeInsets = safeInsets; self.video = video; self.hasCaptions = hasCaptions; self.qualityText = qualityText
         self.errorText = errorText; self.isLoading = isLoading; self.skipLabel = skipLabel; self.actions = actions; self.related = related; self.audioOnly = audioOnly
-        self.diagnostics = diagnostics; self.pathLabel = pathLabel; self.chapters = chapters; self.player = player
+        self.diagnostics = diagnostics; self.pathLabel = pathLabel; self.chapters = chapters; self.captions = captions; self.player = player
         self.surface = surface(); self.playlistMenu = playlistMenu(); self.downloadMenu = downloadMenu()
     }
 
@@ -112,6 +113,10 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
         ZStack {
             Color.black
             surface
+            if let player, pathLabel == nil, !audioOnly, !video.isLive, !captions.isEmpty {
+                SubtitleOverlay(captions: captions, player: player).id(video.videoId)
+                    .padding(.bottom, isLandscape ? safeInsets.bottom : 0)
+            }
             if isLoading && errorText == nil { ProgressView().tint(.white) }
             if let errorText {
                 ScrollView { Text(errorText).font(.system(.caption2, design: .monospaced)).foregroundStyle(.white).padding(8).textSelection(.enabled) }
@@ -204,6 +209,7 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
                     ChipButton(title: audioOnly ? "Mit Bild" : "Nur Ton", systemImage: audioOnly ? "play.rectangle" : "headphones", action: actions.toggleAudioOnly)
                 }
                 if let player, pathLabel == nil { SleepTimerMenu(player: player, chip: true) }
+                if pathLabel == nil, !audioOnly, !video.isLive, !captions.isEmpty { SubtitleMenu(captions: captions) }
                 ChipButton(title: "Anderer Weg", systemImage: "arrow.triangle.branch", action: actions.showAlternatives)
                 ChipButton(title: "Später ansehen", systemImage: "clock", action: actions.watchLater)
                 if !gate.active, let url = ShareURL.video(video.videoId) {
@@ -259,7 +265,7 @@ struct PlayerScreen: View {
     /// Wahl unter „Anderer Weg“: `nil` = nach Einstellung/Fehler, `true` = eingebettet, `false` = eigener Player.
     @State private var manualEmbedded: Bool?
     /// Im Kindermodus nie eingebettet: Der eingebettete Player läuft am Zeitzähler und an der Sperre vorbei.
-    private var useEmbedded: Bool { !kids.kidsModeActive && (manualEmbedded ?? (playbackPath == "embedded" || errorText != nil)) }
+    private var useEmbedded: Bool { app.offline == nil && !kids.kidsModeActive && (manualEmbedded ?? (playbackPath == "embedded" || errorText != nil)) }
 
     var body: some View {
         GeometryReader { geo in
@@ -281,7 +287,7 @@ struct PlayerScreen: View {
                         related: app.related,
                         audioOnly: app.lastAudioOnly,
                         diagnostics: errorText, pathLabel: useEmbedded ? "Eingebettet" : nil,
-                        chapters: app.chapters, player: player,
+                        chapters: app.chapters, captions: app.captions, player: player,
                         surface: {
                             if kids.block != nil { Color.black }  // Sperre: nichts darunter weiterlaufen lassen
                             else if useEmbedded { EmbeddedYouTubeView(videoId: v.videoId) }

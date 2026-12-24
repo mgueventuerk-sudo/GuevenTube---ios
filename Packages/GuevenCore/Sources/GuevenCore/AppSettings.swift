@@ -70,6 +70,9 @@ public struct AppSettings: Equatable, Sendable {
     public var kidsMode = false
     public var kidsDailyLimitMinutes = 0
     public var kidsBedtimeHour = 0
+    /// Kindermodus: nur freigegebene Kanäle und Playlists (siehe `KidsAllowlist`).
+    public var kidsAllowedOnly = false
+    public var kidsAllowlist = KidsAllowlist()
     /// SYSTEM / DARK / BLACK (DYNAMIC gibt es nur unter Android).
     public var mobileTheme = "SYSTEM"
     public var haptics = true
@@ -90,6 +93,7 @@ enum SettingsKey {
     static let showDislikes = "community.show_dislikes", backgroundPlayback = "mobile.background_playback", dataSaver = "mobile.data_saver"
     static let autoplay = "playback.autoplay", deviceLock = "mobile.device_lock", newVideoNotifications = "mobile.new_video_notifications"
     static let kidsMode = "profile.kids_mode", kidsLimit = "profile.kids_daily_limit_min", kidsBedtime = "profile.kids_bedtime_hour"
+    static let kidsAllowedOnly = "profile.kids_allowed_only", kidsAllowlist = "profile.kids_allowlist"
     static let mobileTheme = "mobile.theme", haptics = "mobile.haptics"
     static func skipMode(_ c: SponsorCategory) -> String { "sponsorblock.mode.\(c.apiKey)" }
 }
@@ -102,6 +106,8 @@ public actor SettingsStore {
     /// 0,25x bis 3,0x in 0,25er-Schritten.
     public static let playbackSpeeds: [Float] = (1...12).map { Float($0) * 0.25 }
 
+    /// Stand beim Laden, synchron lesbar (bis `updates()` geliefert hat).
+    public nonisolated let initial: AppSettings
     private let file: URL?
     private let defaultsKey: String?
     private var raw: [String: String]
@@ -115,10 +121,10 @@ public actor SettingsStore {
         self.file = file; self.defaultsKey = defaultsKey
         func decode(_ data: Data?) -> [String: String]? { data.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } }
         raw = [:]
-        if let defaultsKey, let d = decode(UserDefaults.standard.data(forKey: defaultsKey)) { raw = d; return }
-        guard let file else { return }
+        if let defaultsKey, let d = decode(UserDefaults.standard.data(forKey: defaultsKey)) { raw = d; initial = Self.parse(d); return }
+        guard let file else { initial = AppSettings(); return }
         do {
-            guard let data = try LocalLibrary.readIfPresent(file) else { return }
+            guard let data = try LocalLibrary.readIfPresent(file) else { initial = AppSettings(); return }
             if let d = decode(data) {
                 raw = d
                 // Übernahme sofort festschreiben: Die Datei kann vor der ersten Änderung verschwinden (Caches).
@@ -127,6 +133,7 @@ public actor SettingsStore {
                 try LocalLibrary.moveAside(file)
             }
         } catch { readOnly = true }
+        initial = Self.parse(raw)
     }
 
     public func current() -> AppSettings { Self.parse(raw) }
@@ -212,6 +219,9 @@ public actor SettingsStore {
         s.kidsMode = b(SettingsKey.kidsMode, false)
         s.kidsDailyLimitMinutes = i(SettingsKey.kidsLimit, 0)
         s.kidsBedtimeHour = i(SettingsKey.kidsBedtime, 0)
+        s.kidsAllowedOnly = b(SettingsKey.kidsAllowedOnly, false)
+        // Kaputte Liste = leere Liste: nichts ist freigegeben.
+        s.kidsAllowlist = r[SettingsKey.kidsAllowlist].flatMap { try? JSONDecoder().decode(KidsAllowlist.self, from: Data($0.utf8)) } ?? KidsAllowlist()
         let theme = r[SettingsKey.mobileTheme] ?? "SYSTEM"
         s.mobileTheme = ["SYSTEM", "DARK", "BLACK"].contains(theme) ? theme : "SYSTEM"
         s.haptics = b(SettingsKey.haptics, true)
@@ -255,6 +265,10 @@ public actor SettingsStore {
         bool(SettingsKey.kidsMode, s.kidsMode, d.kidsMode)
         put(SettingsKey.kidsLimit, s.kidsDailyLimitMinutes, d.kidsDailyLimitMinutes) { String($0) }
         put(SettingsKey.kidsBedtime, s.kidsBedtimeHour, d.kidsBedtimeHour) { String($0) }
+        bool(SettingsKey.kidsAllowedOnly, s.kidsAllowedOnly, d.kidsAllowedOnly)
+        if s.kidsAllowlist != d.kidsAllowlist, let data = try? JSONEncoder().encode(s.kidsAllowlist) {
+            r[SettingsKey.kidsAllowlist] = String(decoding: data, as: UTF8.self)
+        }
         put(SettingsKey.mobileTheme, s.mobileTheme, d.mobileTheme) { $0 }
         bool(SettingsKey.haptics, s.haptics, d.haptics)
         return r

@@ -57,7 +57,7 @@ struct RemoteView: View {
             case .awaitingApproval(let n, let code):
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Bitte am Fernseher bestätigen: \(n)")
-                    Text(code).font(.system(size: 34, weight: .bold, design: .monospaced))
+                    Text(code).font(.system(.largeTitle, design: .monospaced).bold())
                     Text("Der Code muss auf beiden Geräten gleich sein. Danach hier bestätigen.").font(.footnote).foregroundStyle(.secondary)
                 }
             case .connected(_, let n):
@@ -146,7 +146,7 @@ struct RemoteView: View {
                     HStack {
                         Text(tv.name)
                         Spacer()
-                        if link.discovered.contains(where: { $0.tvId == tv.id }) { Image(systemName: "wifi").foregroundStyle(.green) }
+                        if link.discovered.contains(where: { $0.tvId == tv.id }) { Image(systemName: "wifi").foregroundStyle(.green).accessibilityLabel("Im Netz gefunden") }
                     }.contentShape(Rectangle())
                 }
                 .swipeActions { Button("Vergessen") { forgetting = tv }.tint(.red) }

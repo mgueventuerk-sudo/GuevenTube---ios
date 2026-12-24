@@ -9,9 +9,9 @@ public enum DownloadStatus: String, Codable, Sendable { case queued = "QUEUED", 
 /// Minimaler Satz an Feldern, den ein Video oder Musiktitel für den Download braucht.
 public struct DownloadRequestItem: Equatable, Sendable {
     public var videoId: String, title: String
-    public var channelName: String?, thumbnailUrl: String?
-    public init(videoId: String, title: String, channelName: String? = nil, thumbnailUrl: String? = nil) {
-        self.videoId = videoId; self.title = title; self.channelName = channelName; self.thumbnailUrl = thumbnailUrl
+    public var channelName: String?, thumbnailUrl: String?, channelId: String?
+    public init(videoId: String, title: String, channelName: String? = nil, thumbnailUrl: String? = nil, channelId: String? = nil) {
+        self.videoId = videoId; self.title = title; self.channelName = channelName; self.thumbnailUrl = thumbnailUrl; self.channelId = channelId
     }
 }
 
@@ -22,6 +22,8 @@ public struct DownloadRecord: Codable, Equatable, Sendable, Identifiable {
     public var title: String
     public var channelName: String?
     public var thumbnailUrl: String?
+    /// Für den Kindermodus „Nur Freigegebenes“ beim Offline-Abspielen.
+    public var channelId: String?
     public var kind: DownloadKind
     /// Anzeige, z. B. „1080p“ oder „Nur Ton“.
     public var qualityLabel: String
@@ -45,6 +47,8 @@ public struct DownloadRecord: Codable, Equatable, Sendable, Identifiable {
     public var threadCount = 4
     /// Vom Nutzer gewählter Dateiname ohne Endung; `nil` = aus dem Titel ableiten.
     public var fileName: String?
+    /// Automatisch geladene Videos: nur über WLAN übertragen.
+    public var wifiOnly: Bool?
     public var createdAt: Int64
     public var updatedAt: Int64
 }
@@ -58,6 +62,7 @@ extension DownloadRecord {
         title = try c.decode(String.self, forKey: .title)
         channelName = try c.decodeIfPresent(String.self, forKey: .channelName)
         thumbnailUrl = try c.decodeIfPresent(String.self, forKey: .thumbnailUrl)
+        channelId = try c.decodeIfPresent(String.self, forKey: .channelId)
         kind = try c.decode(DownloadKind.self, forKey: .kind)
         qualityLabel = try c.decode(String.self, forKey: .qualityLabel)
         status = try c.decode(DownloadStatus.self, forKey: .status)
@@ -75,6 +80,7 @@ extension DownloadRecord {
         subtitleLanguageCode = try c.decodeIfPresent(String.self, forKey: .subtitleLanguageCode)
         threadCount = try c.decodeIfPresent(Int.self, forKey: .threadCount) ?? 4
         fileName = try c.decodeIfPresent(String.self, forKey: .fileName)
+        wifiOnly = try c.decodeIfPresent(Bool.self, forKey: .wifiOnly)
         createdAt = try c.decode(Int64.self, forKey: .createdAt)
         updatedAt = try c.decode(Int64.self, forKey: .updatedAt)
     }
@@ -182,14 +188,14 @@ public actor DownloadRepository {
     }
 
     /// Je markiertem Item + gewählter Qualität ein Auftrag.
-    public func enqueue(_ items: [DownloadRequestItem], quality: DownloadQuality, threadCount: Int = 4) async {
+    public func enqueue(_ items: [DownloadRequestItem], quality: DownloadQuality, threadCount: Int = 4, wifiOnly: Bool = false) async {
         let kind: DownloadKind = quality == .audioOnly ? .audio : .video
         // Erst alle Aufträge anlegen (sofort in der Liste sichtbar), dann nacheinander starten: der Scheduler darf dabei pausieren.
         var ids: [Int64] = []
         for item in items {
             let now = nowMs()
-            ids.append(await store.insert(DownloadRecord(id: 0, videoId: item.videoId, title: item.title, channelName: item.channelName, thumbnailUrl: item.thumbnailUrl,
-                kind: kind, qualityLabel: quality.label, status: .queued, requestedQuality: quality.rawValue, threadCount: threadCount, createdAt: now, updatedAt: now)))
+            ids.append(await store.insert(DownloadRecord(id: 0, videoId: item.videoId, title: item.title, channelName: item.channelName, thumbnailUrl: item.thumbnailUrl, channelId: item.channelId,
+                kind: kind, qualityLabel: quality.label, status: .queued, requestedQuality: quality.rawValue, threadCount: threadCount, wifiOnly: wifiOnly ? true : nil, createdAt: now, updatedAt: now)))
         }
         for id in ids { await scheduler.schedule(downloadId: id) }
     }
@@ -198,7 +204,7 @@ public actor DownloadRepository {
     public func enqueueExplicit(_ item: DownloadRequestItem, kind: DownloadKind, qualityLabel: String, videoItag: Int?, audioItag: Int?,
                                 subtitleLanguageCode: String?, threadCount: Int, fileName: String) async {
         let now = nowMs()
-        let id = await store.insert(DownloadRecord(id: 0, videoId: item.videoId, title: item.title, channelName: item.channelName, thumbnailUrl: item.thumbnailUrl,
+        let id = await store.insert(DownloadRecord(id: 0, videoId: item.videoId, title: item.title, channelName: item.channelName, thumbnailUrl: item.thumbnailUrl, channelId: item.channelId,
             kind: kind, qualityLabel: qualityLabel, status: .queued, requestedQuality: nil, videoItag: videoItag, audioItag: audioItag,
             subtitleLanguageCode: subtitleLanguageCode, threadCount: threadCount, fileName: fileName, createdAt: now, updatedAt: now))
         await scheduler.schedule(downloadId: id)

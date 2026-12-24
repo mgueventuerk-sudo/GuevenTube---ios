@@ -29,6 +29,12 @@ public struct HiddenContent: Codable, Equatable, Sendable {
     public mutating func unhide(videoId: String) { videos.removeAll { $0.videoId == videoId } }
     public mutating func unhide(_ channel: Channel) { channels.removeAll { $0 == channel } }
 
+    /// Ergänzt fehlende Einträge (Import).
+    public mutating func merge(_ other: HiddenContent) {
+        videos += other.videos.filter { v in !videos.contains { $0.videoId == v.videoId } }
+        channels += other.channels.filter { !channels.contains($0) }
+    }
+
     public func hides(_ video: VideoItem) -> Bool { videos.contains { $0.videoId == video.videoId } || hidesChannel(of: video) }
 
     /// Nach Kanal-ID; der Name zählt nur, wenn einer Seite die ID fehlt.

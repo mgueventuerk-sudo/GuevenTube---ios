@@ -63,10 +63,11 @@ private struct AccountSheet: View {
 struct HomeView: View {
     @AppStorage(AppMode.key) private var mode = "video"
     @AppStorage("modeHintSeen") private var hintSeen = false
+    @ObservedObject private var gate = KidsGate.shared
     var body: some View {
-        Group { if mode == "music" { MusicView() } else { StartView() } }
+        Group { if gate.restriction != nil { KidsHomeView() } else if mode == "music" { MusicView() } else { StartView() } }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !hintSeen {
+                if !hintSeen, gate.restriction == nil {
                     HStack(spacing: 10) {
                         Image(systemName: "info.circle").foregroundStyle(GT.accent)
                         Text("Oben wechselst du zwischen Video und Musik. Das gilt für Start und Mediathek.").font(.footnote)

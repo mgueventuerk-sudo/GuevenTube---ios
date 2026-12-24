@@ -106,6 +106,8 @@ struct TVRootView: View {
     @State private var accountId: String?
     /// Zählt abgeschlossene Anmeldungen: auch eine erneute Anmeldung desselben Kontos lädt die Reiter neu.
     @State private var logins = 0
+    @ObservedObject private var kidsGate = TVKidsGate.shared
+    @State private var notAllowed = false
     private var reloadId: String? { accountId.map { "\($0)#\(logins)" } }
 
     private var exitAction: (() -> Void)? {
@@ -123,7 +125,9 @@ struct TVRootView: View {
 
     @ViewBuilder private func page(_ id: Int) -> some View {
         switch id {
-        case 0: if world == "music" { TVMusicView().id("music") } else { TVHomeView().id("video") }
+        case 0:
+            if kidsGate.restriction != nil { TVKidsHomeView() }
+            else if world == "music" { TVMusicView().id("music") } else { TVHomeView().id("video") }
         case 1: TVSearchView()
         case 2: TVSubscriptionsView()
         case 3: TVLibraryView()
@@ -162,6 +166,9 @@ struct TVRootView: View {
             }
         }
         .onChange(of: tab) { _, new in visited.insert(new) }
+        .onChange(of: app.current?.videoId) { _, _ in enforceAllowlist() }
+        .onChange(of: kidsGate.restriction) { _, _ in enforceAllowlist() }
+        .alert("Im Kindermodus nicht freigegeben.", isPresented: $notAllowed) { Button("OK", role: .cancel) {} }
         .environment(\.tvSelectTab, { tab = $0 })
         .environment(\.tvAccountId, reloadId)
         .task { await refreshAccount() }
@@ -198,6 +205,18 @@ struct TVRootView: View {
         .onExitCommand(perform: exitAction)
         // Play/Pause der Fernbedienung steuert die Hintergrundwiedergabe von überall, ohne die Leiste anzuwählen.
         .onPlayPauseCommand { if kids.block == nil, app.current != nil, !app.showPlayer { app.player.toggle() } }
+    }
+
+    /// „Nur Freigegebenes“: fängt jeden Weg zur Wiedergabe ab (Karte, Autoplay, Warteschlange, Musik).
+    private func enforceAllowlist() {
+        Task {
+            let settings = await app.env.settings.current()
+            guard let item = app.current, !settings.kidsAllows(item) else { return }
+            app.closePlayer()
+            // Erst den Player schließen lassen, sonst erscheint der Hinweis nicht.
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            notAllowed = true
+        }
     }
 
     private func refreshAccount() async { accountId = await app.env.accounts.activeAccountId() ?? "" }

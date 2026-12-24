@@ -19,6 +19,10 @@ struct TVSearchView: View {
     /// „Zuletzt gesucht“ sucht sofort: die dadurch geänderte Eingabe nicht nach der Tipp-Pause ein zweites Mal suchen.
     @State private var alreadySearching: String?
     private let library = AppEnvironment.shared.library
+    @ObservedObject private var gate = TVKidsGate.shared
+    /// Kindermodus „Nur Freigegebenes“: keine Musiktreffer, Videos nur aus Freigaben.
+    private var shownSongs: [MusicSong] { gate.restriction == nil ? songs : [] }
+    private var shownVideos: [VideoItem] { gate.restriction?.filter(videos) ?? videos }
     private let columns = [GridItem(.adaptive(minimum: 420), spacing: 40)]
 
     var body: some View {
@@ -33,21 +37,21 @@ struct TVSearchView: View {
                                 .buttonStyle(TVRowStyle())
                         }
                     }
-                    if scope != .videos, !songs.isEmpty {
-                        let shown = scope == .all ? Array(songs.prefix(8)) : songs
+                    if scope != .videos, !shownSongs.isEmpty {
+                        let shown = scope == .all ? Array(shownSongs.prefix(8)) : shownSongs
                         Text("Musik").tvSection().accessibilityIdentifier("suche.musik")
                         ForEach(Array(shown.enumerated()), id: \.offset) { i, s in
                             TVSongRow(song: s) { music.play(shown, index: i) }
                         }
                     }
-                    if scope != .music, !videos.isEmpty {
+                    if scope != .music, !shownVideos.isEmpty {
                         Text("Videos").tvSection().accessibilityIdentifier("suche.videos")
                         LazyVGrid(columns: columns, alignment: .leading, spacing: 40) {
-                            ForEach(videos, id: \.videoId) { TVVideoCard(item: $0) }
+                            ForEach(shownVideos, id: \.videoId) { TVVideoCard(item: $0) }
                         }
                     }
                     if searched, !loading, error == nil,
-                       (scope == .videos ? videos.isEmpty : scope == .music ? songs.isEmpty : videos.isEmpty && songs.isEmpty) {
+                       (scope == .videos ? shownVideos.isEmpty : scope == .music ? shownSongs.isEmpty : shownVideos.isEmpty && shownSongs.isEmpty) {
                         Text("Keine Ergebnisse.").foregroundStyle(.secondary)
                     }
                 }

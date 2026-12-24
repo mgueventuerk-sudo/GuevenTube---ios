@@ -6,6 +6,13 @@ import GuevenCore
 /// Wer die Wiedergabe gestartet hat: Video-Bereich oder Musik-Warteschlange. Ersetzt den früheren Vergleich der Video-IDs.
 enum PlaybackContext: Equatable { case video, music }
 
+/// Heruntergeladene Datei, die statt eines Streams spielt.
+struct LocalMedia: Equatable {
+    let file: URL
+    let label: String
+    let audio: Bool
+}
+
 /// Brücke zwischen Oberfläche und Diensten: löst ein Video auf und startet die Wiedergabe. Apple-only, ungetestet.
 @MainActor
 final class AppModel: ObservableObject {
@@ -30,6 +37,11 @@ final class AppModel: ObservableObject {
     /// Tempo je Kanal (nur auf diesem Gerät): Kanal des laufenden Videos und das zuletzt angewendete Tempo.
     private static let speedsKey = "channelSpeeds"
     private var speedKey: String?
+    /// Läuft ein Download aus der lokalen Datei?
+    @Published private(set) var offline: LocalMedia?
+    /// Kindermodus „Nur Freigegebenes“ (`nil` = keine Einschränkung), damit `play` sofort prüfen kann.
+    private var kidsRestriction: KidsAllowlist?
+    private var kidsWatch: Task<Void, Never>?
     private var appliedRate: Float = 1
     private var speedObserver: AnyCancellable?
     private var skipPlanner: SponsorSkipPlanner?
@@ -62,6 +74,11 @@ final class AppModel: ObservableObject {
             .map { state, audioOnly, shown in state == .playing && !audioOnly && shown }
             .removeDuplicates()
             .sink { UIApplication.shared.isIdleTimerDisabled = $0 }
+        kidsRestriction = env.settings.initial.kidsRestriction
+        kidsWatch = Task { [weak self] in
+            guard let updates = await self?.env.settings.updates() else { return }
+            for await s in updates { self?.kidsRestriction = s.kidsRestriction }
+        }
         player.onRouteRejected = { [weak self] label, _ in self?.retryWithNextRoute(label) ?? false }
         player.onPosition = { [weak self] ms in self?.handleSkip(ms) }
         // Tempowahl im System-Player ändert `defaultRate`.
@@ -95,7 +112,7 @@ final class AppModel: ObservableObject {
             guard let json = try? await env.innerTube.next(videoId: id) else { return }
             let related = InnerTubeParser.parseWatchNext(json, videoId: id).related
             let watched = await env.library.progressMap()
-            guard let next = related.first(where: { watched[$0.videoId] == nil && !$0.isLive }),
+            guard let next = related.first(where: { watched[$0.videoId] == nil && !$0.isLive && isAllowedForKids($0) }),
                   self.current?.videoId == id, self.player.state == .ended else { return }
             play(next, showPlayer: showPlayer)
         }
@@ -113,13 +130,19 @@ final class AppModel: ObservableObject {
 
     /// Spielt [items] nacheinander; jedes andere `play` beendet die Reihenfolge.
     func playQueue(_ items: [VideoItem]) {
-        guard let first = items.first else { return }
+        // Nicht Freigegebenes fällt heraus; ist nichts übrig, meldet `play` die Ablehnung.
+        let allowed = items.filter(isAllowedForKids)
+        let list = allowed.isEmpty ? Array(items.prefix(1)) : allowed
+        guard let first = list.first else { return }
         play(first)
-        queue = Array(items.dropFirst()); queueRemaining = queue.count
+        queue = Array(list.dropFirst()); queueRemaining = queue.count
         autoplayAllowed = false
     }
 
+    private func isAllowedForKids(_ video: VideoItem) -> Bool { kidsRestriction?.allows(video) ?? true }
+
     func playNextInQueue() {
+        queue.removeAll { !isAllowedForKids($0) }; queueRemaining = queue.count
         guard !queue.isEmpty else { return autoplayNext() }
         let next = queue.removeFirst(); queueRemaining = queue.count
         play(next, showPlayer: showPlayer, keepQueue: true)
@@ -127,7 +150,14 @@ final class AppModel: ObservableObject {
 
     /// - Parameter context: `nil` = Video, außer bei Wiederholung/Umschalten desselben Titels (`keepQueue`, `isRouteRetry`): dann bleibt der Kontext.
     func play(_ requested: VideoItem, audioOnly: Bool = false, showPlayer: Bool = true, keepQueue: Bool = false, startAtMs: Int64? = nil, isRouteRetry: Bool = false,
-              context newContext: PlaybackContext? = nil) {
+              context newContext: PlaybackContext? = nil, local: LocalMedia? = nil) {
+        // Derselbe laufende Titel zählt mit seinen bekannten Angaben (Deep-Link kennt nur die ID).
+        guard isAllowedForKids(requested) || (current.map { $0.videoId == requested.videoId && isAllowedForKids($0) } ?? false) else {
+            #if os(iOS)
+            NoticeCenter.shared.show("Im Kindermodus nicht freigegeben.")
+            #endif
+            return
+        }
         task?.cancel()
         if let newContext { context = newContext } else if !keepQueue && !isRouteRetry { context = .video }
         if !isRouteRetry {
@@ -135,7 +165,7 @@ final class AppModel: ObservableObject {
             if current != nil { saveProgress(player.positionMs, force: true) }
             routeRetries = 0
             if !keepQueue { queue = []; queueRemaining = 0 }
-            autoplayAllowed = !audioOnly && !keepQueue
+            autoplayAllowed = !audioOnly && !keepQueue && local == nil
         }
         lastAudioOnly = audioOnly
         // Deep-Link/Widget kennen nur die ID: gute Angaben zum selben Video nicht damit überschreiben.
@@ -145,6 +175,10 @@ final class AppModel: ObservableObject {
         // Anderer Titel oder nichts Spielbares geladen: Player leeren und „lädt“ zeigen (Umschalten Bild↔Ton derselben ID läuft nahtlos weiter).
         if current?.videoId != item.videoId || needsPrepare { player.prepare(startAtMs: startAtMs ?? 0) }
         if current?.videoId != item.videoId { chapters = [] }
+        // Der Download bleibt bei Wiederholung/Umschalten desselben Titels; „Mit Bild“ bei einem Ton-Download streamt wieder.
+        let media = local ?? ((keepQueue || isRouteRetry) && current?.videoId == item.videoId ? offline : nil)
+        let source = media.flatMap { $0.audio && !audioOnly ? nil : $0 }
+        offline = source
         speedKey = nil
         current = item
         skipPlanner = nil; skipPrompt = nil; captions = []
@@ -156,6 +190,22 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             do {
                 let settings = await env.settings.current()
+                if let source {
+                    let resume: Int64
+                    if let startAtMs { resume = startAtMs }
+                    else if audioOnly { resume = 0 }
+                    else { resume = await env.library.resumePositionMs(item.videoId) }
+                    try Task.checkCancellation()
+                    player.setRate(settings.defaultPlaybackSpeed)
+                    #if os(iOS)
+                    player.player.audiovisualBackgroundPlaybackPolicy = settings.backgroundPlayback ? .continuesIfPossible : .automatic
+                    #endif
+                    player.player.volume = 1
+                    player.play(PlaybackSourcePlanner.offlinePlan(file: source.file, audio: source.audio, label: source.label), startAtMs: resume,
+                                info: .init(title: item.title, artist: item.channelName ?? "", artworkUrl: URL(string: item.thumbnailUrl)),
+                                audioOnly: audioOnly)
+                    return
+                }
                 let t0 = Date()
                 let resolved = try await env.resolver.resolve(item.videoId)
                 let resolveMs = Int(Date().timeIntervalSince(t0) * 1000)

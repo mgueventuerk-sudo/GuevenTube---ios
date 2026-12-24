@@ -43,7 +43,7 @@ struct SearchView: View {
                 }
                 if let error { Text(error).font(.subheadline).foregroundStyle(GT.secondaryText).listRowBackground(GT.background) }
                 if let c = correction, scope != .music { correctionRow(c) }
-                if scope != .videos, !musicItems.isEmpty {
+                if scope != .videos, gate.restriction == nil, !musicItems.isEmpty {
                     let shown = scope == .all ? Array(musicItems.prefix(6)) : musicItems
                     let songs = shown.compactMap { item -> MusicSong? in if case .song(let s) = item { return s }; return nil }
                     Section(scope == .all ? "Musik" : "") {
@@ -51,9 +51,9 @@ struct SearchView: View {
                     }
                 }
                 if scope != .music {
-                    ForEach(results, id: \.key) { r in
+                    ForEach(shownResults, id: \.key) { r in
                         resultRow(r)
-                            .onAppear { if r.key == results.last?.key { Task { await more() } } }
+                            .onAppear { if r.key == shownResults.last?.key { Task { await more() } } }
                     }
                 }
                 // Rückfall, falls mehrere Seiten nacheinander nichts Neues brachten (dann gibt es keine neue letzte Zeile).
@@ -85,6 +85,7 @@ struct SearchView: View {
             .searchScopes($scope) { ForEach(Scope.allCases) { Text($0.rawValue).tag($0) } }
             .onAppear { if query.isEmpty { scope = UserDefaults.standard.string(forKey: AppMode.key) == "music" ? .music : .all } }
             .onSubmit(of: .search) { Task { await run(query) } }
+            .shortcutSearch { q in query = q; Task { await run(q) } }
             .onChange(of: query) { _, new in
                 if new.isEmpty { generation += 1; results = []; musicItems = []; continuation = nil; correction = nil; error = nil; searched = false; loading = false
                     Task { recent = await library.recentSearches(limit: 30) } }
@@ -99,8 +100,24 @@ struct SearchView: View {
         return Array(recent.filter { $0 != q && $0.localizedCaseInsensitiveContains(q) }.prefix(6))
     }
 
+    /// Kindermodus „Nur Freigegebenes“: nur freigegebene Videos und Kanäle, keine Playlists und keine Musik.
+    private var shownResults: [SearchResult] {
+        guard let allow = gate.restriction else { return results }
+        return results.compactMap { r -> SearchResult? in
+            switch r {
+            case .video(let v): return allow.allows(v) ? r : nil
+            case .channel(let c): return allow.allowsChannel(c.channelId) ? r : nil
+            case .playlist: return nil
+            case .row(let title, let items, let isShorts):
+                let ok = allow.filter(items)
+                return ok.isEmpty ? nil : .row(title: title, items: ok, isShorts: isShorts)
+            }
+        }
+    }
+
     private var visibleEmpty: Bool {
-        switch scope { case .videos: results.isEmpty; case .music: musicItems.isEmpty; case .all: results.isEmpty && musicItems.isEmpty }
+        if gate.restriction != nil { return shownResults.isEmpty }
+        return switch scope { case .videos: results.isEmpty; case .music: musicItems.isEmpty; case .all: results.isEmpty && musicItems.isEmpty }
     }
 
     @ViewBuilder private func musicRow(_ item: MusicItem, songs: [MusicSong]) -> some View {
