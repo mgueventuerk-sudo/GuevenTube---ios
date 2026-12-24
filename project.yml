@@ -10,8 +10,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: 0.2.14
-    CURRENT_PROJECT_VERSION: "14"
+    MARKETING_VERSION: 0.2.15
+    CURRENT_PROJECT_VERSION: "15"
 targets:
   GuevenTube:
     type: application
