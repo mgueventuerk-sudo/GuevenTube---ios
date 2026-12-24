@@ -26,6 +26,9 @@ final class PlayerManager: ObservableObject {
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     /// Der System-Player, der gerade Bild-in-Bild zeigt (schwach: verschwindet er, gilt PiP als beendet).
     weak var pictureInPictureOwner: AnyObject?
+    /// Schlaf-Timer „Ende des Videos/Titels“: einmalig am Ende pausieren, statt `.ended` zu melden (kein Autoplay/nächster Titel).
+    var onSleepAtEnd: (() -> Void)?
+    private var sleptAtEnd = false
     @Published private(set) var positionMs: Int64 = 0
     @Published private(set) var durationMs: Int64 = 0
     /// Dauer, die der Strom selbst meldet (ungekürzt); `durationMs` ist darauf begrenzt, wenn sie unplausibel lang ist.
@@ -139,6 +142,13 @@ final class PlayerManager: ObservableObject {
         wantsPlayback = false; prepared = true
     }
 
+    private func itemDidEnd() {
+        guard let sleep = onSleepAtEnd else { state = .ended; return }
+        onSleepAtEnd = nil; sleep()
+        sleptAtEnd = true; wantsPlayback = false
+        state = .paused; publishNowPlaying()
+    }
+
     // MARK: Steuerung
 
     func play(_ plan: PlaybackPlan, startAtMs: Int64 = 0, info: NowPlaying? = nil, resolveNote: String? = nil, resolveMs: Int = 0,
@@ -224,6 +234,7 @@ final class PlayerManager: ObservableObject {
         durationDiag = nil
         startGeneration += 1
         let generation = startGeneration
+        sleptAtEnd = false
         self.plan = plan
         self.info = info
         state = .loading
@@ -396,7 +407,7 @@ final class PlayerManager: ObservableObject {
     func resume() {
         guard !isBlocked else { return }
         // Am Ende hilft nur ein Sprung an den Anfang.
-        if state == .ended { seek(toMs: 0) }
+        if state == .ended || sleptAtEnd { seek(toMs: 0) }
         wantsPlayback = true; systemPausedAt = nil; player.play()
         if state == .paused || state == .ready { state = .playing }
     }
@@ -408,6 +419,7 @@ final class PlayerManager: ObservableObject {
         // Nie vor dem Ziel landen (SponsorBlock-Sprung darf nicht im Segment enden), aber bis 1 s danach: schneller.
         player.seek(to: t, toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600))
         positionMs = ms
+        sleptAtEnd = false
         if state == .ended { state = .paused }
     }
 
@@ -524,7 +536,7 @@ final class PlayerManager: ObservableObject {
             }
         }.store(in: &itemObservers)
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
-            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.state = .ended }.store(in: &itemObservers)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.itemDidEnd() }.store(in: &itemObservers)
         // Abbruch mitten im Strom (Netz weg, Adresse abgelaufen): `item.status` bleibt dann `.readyToPlay`.
         NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime, object: item)
             .receive(on: DispatchQueue.main).sink { [weak self] n in

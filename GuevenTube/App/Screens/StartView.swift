@@ -11,16 +11,31 @@ struct StartView: View {
     @State private var moreFailed = false
     /// Jedes `load()` zählt hoch: ein noch laufendes `more()` einer älteren Liste verwirft sein Ergebnis.
     @State private var generation = 0
+    @State private var watched: [String: Float] = [:]
+    @State private var hideWatched = true
+    @State private var subsFirst: Bool?
+    /// Zeitbudget in Minuten; `nil` = alle Längen.
+    @State private var maxMinutes: Int?
+    @ObservedObject private var hidden = HiddenStore.shared
+
+    /// Gefiltert wird erst bei der Anzeige: Schalter und Rücknahmen wirken ohne neues Laden.
+    private var visible: [Shelf] {
+        HomeFilter.apply(shelves, watched: hideWatched ? watched : [:], hidden: hidden.content, maxMinutes: maxMinutes)
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 if let error { Text(error).font(.subheadline).foregroundStyle(GT.secondaryText).listRowBackground(GT.background) }
-                ForEach(Array(shelves.enumerated()), id: \.element.stableId) { idx, shelf in
+                if let maxMinutes {
+                    Button("Nur bis \(maxMinutes) Min. – alle zeigen") { self.maxMinutes = nil }.listRowBackground(GT.background)
+                    if visible.isEmpty, !shelves.isEmpty { Text("Keine passenden Videos.").foregroundStyle(GT.secondaryText).listRowBackground(GT.background) }
+                }
+                ForEach(Array(visible.enumerated()), id: \.element.stableId) { idx, shelf in
                     Section(shelf.title) {
                         ForEach(shelf.items, id: \.videoId) { v in
-                            VideoRow(item: v, style: .card)
-                                .onAppear { if idx >= shelves.count - 1, v.videoId == shelf.items.last?.videoId, !moreFailed { Task { await more() } } }
+                            VideoRow(item: v, style: .card, canHide: true)
+                                .onAppear { if idx >= visible.count - 1, v.videoId == shelf.items.last?.videoId, !moreFailed { Task { await more() } } }
                         }
                     }
                 }
@@ -38,6 +53,26 @@ struct StartView: View {
             .overlay { if loading && shelves.isEmpty { ProgressView() } }
             .navigationTitle("Start")
             .modeToolbar()
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("Zeitbudget", selection: $maxMinutes) {
+                            Text("Alle Längen").tag(Int?.none)
+                            ForEach([5, 15, 30], id: \.self) { Text("Bis \($0) Min.").tag(Int?.some($0)) }
+                        }
+                    } label: { Image(systemName: maxMinutes == nil ? "clock" : "clock.fill") }
+                    .accessibilityLabel("Zeitbudget")
+                }
+            }
+            .onAppear { Task { watched = await app.env.library.progressMap() } }
+            .onChange(of: app.showPlayer) { _, shown in if !shown { Task { watched = await app.env.library.progressMap() } } }
+            .task {
+                for await s in await app.env.settings.updates() {
+                    hideWatched = s.hideWatched
+                    if let old = subsFirst, old != s.homeSubscriptionsFirst { Task { await load() } }
+                    subsFirst = s.homeSubscriptionsFirst
+                }
+            }
             .refreshable { await load() }
             .onReceive(NotificationCenter.default.publisher(for: AccountModel.activeAccountChanged)) { _ in
                 shelves = []; continuation = nil
@@ -82,9 +117,11 @@ struct StartView: View {
         generation += 1; loadingMore = false; moreFailed = false
         let gen = generation
         loading = true; defer { if gen == generation { loading = false } }
+        async let subscriptions = subscriptionVideos()
         do {
             let json = try await app.env.innerTube.browse(browseId: "default")
-            let page = InnerTubeParser.parseFeed(json, defaultShelfTitle: "Empfohlen")
+            var page = InnerTubeParser.parseFeed(json, defaultShelfTitle: "Empfohlen")
+            page.shelves = HomeFilter.subscriptionsFirst(await subscriptions, before: page.shelves)
             guard gen == generation else { return }
             shelves = page.shelves; continuation = page.continuation
             let toSave = page
@@ -94,6 +131,13 @@ struct StartView: View {
             guard gen == generation else { return }
             self.error = GTError.text(error)
         }
+    }
+
+    /// Abo-Feed des Kontos für „Abos zuerst“; ohne Konto oder bei Fehlern leer (die Startseite bleibt wie sie ist).
+    private func subscriptionVideos() async -> [VideoItem] {
+        guard await app.env.settings.current().homeSubscriptionsFirst, await app.env.innerTube.hasAccount(),
+              let json = try? await app.env.innerTube.browse(browseId: InnerTubeService.browseSubscriptions) else { return [] }
+        return InnerTubeParser.parseFeed(json, defaultShelfTitle: HomeFilter.subscriptionsTitle).shelves.flatMap(\.items)
     }
 }
 

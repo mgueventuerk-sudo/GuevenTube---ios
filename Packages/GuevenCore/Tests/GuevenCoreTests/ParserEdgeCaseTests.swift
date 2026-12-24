@@ -61,6 +61,20 @@ final class ParserEdgeCaseTests: XCTestCase {
         XCTAssertEqual(InnerTubeParser.parseChapters(root).map(\.title), ["Kapitel"])
     }
 
+    func testChaptersFromDescriptionTimestamps() {
+        let text = "Mein Video\n\n0:00 Intro\n(1:35) - Hauptteil (kurz)\n▶ 1:02:03 | Ende\nUm 12:00 gehts live"
+        let c = InnerTubeParser.parseChapters(description: text)
+        XCTAssertEqual(c.map(\.title), ["Intro", "Hauptteil (kurz)", "Ende"])
+        XCTAssertEqual(c.map(\.startMs), [0, 95_000, 3_723_000])
+    }
+
+    func testDescriptionTimestampsThatAreNoChapters() {
+        XCTAssertEqual(InnerTubeParser.parseChapters(description: "0:00 A\n1:00 B"), [], "zu wenige")
+        XCTAssertEqual(InnerTubeParser.parseChapters(description: "0:10 A\n1:00 B\n2:00 C"), [], "beginnt nicht bei 0")
+        XCTAssertEqual(InnerTubeParser.parseChapters(description: "0:00 A\n2:00 B\n1:00 C"), [], "nicht aufsteigend")
+        XCTAssertEqual(InnerTubeParser.parseChapters(description: ""), [])
+    }
+
     // MARK: Suche
 
     func testLegacySearchWalksTreeAndDedupes() throws {

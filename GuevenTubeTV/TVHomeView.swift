@@ -12,6 +12,31 @@ struct TVHomeView: View {
     @State private var signedIn = true
     @State private var continuation: String?
     @State private var loadingMore = false
+    @State private var continueWatching: [VideoItem] = []
+    @State private var subscriptionVideos: [VideoItem] = []
+    /// Bis zum Ende angesehene Videos (ab 95 %, wie bei „Weiterschauen“).
+    @State private var watched: Set<String> = []
+    @State private var prefs = AppSettings()
+
+    private var newFromSubscriptions: [VideoItem] {
+        prefs.homeSubscriptionsFirst ? unwatched(subscriptionVideos) : []
+    }
+
+    private var visibleShelves: [Shelf] {
+        shelves.compactMap { s in
+            var kept = s; kept.items = unwatched(s.items)
+            return kept.items.isEmpty ? nil : kept
+        }
+    }
+
+    private func unwatched(_ items: [VideoItem]) -> [VideoItem] {
+        prefs.hideWatched ? items.filter { !watched.contains($0.videoId) } : items
+    }
+
+    private var refreshButton: some View {
+        Button { Task { await load() } } label: { Label("Aktualisieren", systemImage: "arrow.clockwise").padding(.horizontal, 8) }
+            .buttonStyle(TVRowStyle()).tvPage()
+    }
 
     var body: some View {
         NavigationStack {
@@ -30,15 +55,21 @@ struct TVHomeView: View {
                                 .buttonStyle(TVRowStyle())
                         }.tvPage()
                     }
-                    ForEach(Array(shelves.enumerated()), id: \.offset) { idx, shelf in
-                        TVShelfRow(title: shelf.title, items: shelf.items)
-                            .onAppear { if idx >= shelves.count - 2 { Task { await more() } } }
-                        // Nach dem ersten Abschnitt: der Fokus startet so beim ersten Video, „Aktualisieren“ liegt eine Zeile darunter.
-                        if idx == 0 {
-                            Button { Task { await load() } } label: { Label("Aktualisieren", systemImage: "arrow.clockwise").padding(.horizontal, 8) }
-                                .buttonStyle(TVRowStyle()).tvPage()
-                        }
+                    // „Aktualisieren“ steht nach dem ersten Abschnitt: der Fokus startet so beim ersten Video.
+                    if !continueWatching.isEmpty {
+                        TVShelfRow(title: "Weiterschauen", items: continueWatching)
+                        refreshButton
                     }
+                    if !newFromSubscriptions.isEmpty {
+                        TVShelfRow(title: "Neues aus deinen Abos", items: newFromSubscriptions)
+                        if continueWatching.isEmpty { refreshButton }
+                    }
+                    ForEach(Array(visibleShelves.enumerated()), id: \.offset) { idx, shelf in
+                        TVShelfRow(title: shelf.title, items: shelf.items)
+                            .onAppear { if idx >= visibleShelves.count - 2 { Task { await more() } } }
+                        if idx == 0, continueWatching.isEmpty, newFromSubscriptions.isEmpty { refreshButton }
+                    }
+                    if !shelves.isEmpty, visibleShelves.isEmpty, continueWatching.isEmpty, newFromSubscriptions.isEmpty { refreshButton }
                     if loadingMore { ProgressView().frame(maxWidth: .infinity).padding() }
                 }
             }
@@ -50,9 +81,20 @@ struct TVHomeView: View {
                 // Nach einem Kontowechsel gehört der Zwischenspeicher noch zum alten Konto.
                 let reload = loadedFor != nil
                 loadedFor = accountId
-                if reload { shelves = []; continuation = nil; error = nil }
+                if reload { shelves = []; subscriptionVideos = []; continuation = nil; error = nil }
                 else if let cached = await Task.detached(operation: { FeedDiskCache.load() }).value, shelves.isEmpty { shelves = cached }
                 await load()
+            }
+            .task {
+                await reloadProgress()
+                for await _ in await app.env.library.updates() { await reloadProgress() }
+            }
+            .task {
+                for await s in await app.env.settings.updates() {
+                    let turnedOn = s.homeSubscriptionsFirst && !prefs.homeSubscriptionsFirst
+                    prefs = s
+                    if turnedOn { await loadSubscriptions() }
+                }
             }
         }
     }
@@ -86,5 +128,23 @@ struct TVHomeView: View {
             Task.detached { FeedDiskCache.save(toSave) }
             error = page.shelves.isEmpty ? "Keine Videos erhalten." : nil
         } catch { if !Task.isCancelled { self.error = GTError.text(error) } }
+        await loadSubscriptions()
+    }
+
+    private func reloadProgress() async {
+        continueWatching = await app.env.library.continueWatching()
+        watched = Set(await app.env.library.progressMap().filter { $0.value >= 0.95 }.keys)
+    }
+
+    /// Neue Videos aus den Konto-Abos; bei einem Fehler bleibt der bisherige Stand, die Startseite funktioniert auch ohne.
+    private func loadSubscriptions() async {
+        let owner = loadedFor
+        guard await app.env.settings.current().homeSubscriptionsFirst else { return }
+        guard await app.env.innerTube.hasAccount() else { subscriptionVideos = []; return }
+        guard let json = try? await app.env.innerTube.browse(browseId: InnerTubeService.browseSubscriptions),
+              !Task.isCancelled, owner == loadedFor else { return }
+        var seen = Set<String>()
+        let videos = InnerTubeParser.parseFeed(json, defaultShelfTitle: "Neue Videos").shelves.flatMap(\.items)
+        subscriptionVideos = Array(videos.filter { seen.insert($0.videoId).inserted }.prefix(30))
     }
 }

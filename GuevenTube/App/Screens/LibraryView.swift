@@ -38,7 +38,7 @@ struct LibraryView: View {
                 if !watchLater.isEmpty {
                     Section("Später ansehen") {
                         ForEach(watchLater, id: \.videoId) { v in
-                            VideoRow(item: v)
+                            VideoRow(item: v, swipeToSave: false)
                                 .swipeActions { Button("Entfernen", role: .destructive) { Task { await library.removeFromWatchLater(v.videoId); await reload() } } }
                         }
                     }

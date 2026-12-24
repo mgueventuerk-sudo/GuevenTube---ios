@@ -76,6 +76,9 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
     var audioOnly = false
     var diagnostics: String? = nil
     var pathLabel: String? = nil
+    var chapters: [Chapter] = []
+    /// Für Kapitel und Schlaf-Timer; `nil` in den CI-Bildern.
+    var player: PlayerManager? = nil
     let surface: Surface
     let playlistMenu: Playlist
     let downloadMenu: Download
@@ -83,10 +86,11 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
 
     init(isLandscape: Bool, safeInsets: EdgeInsets = EdgeInsets(), video: VideoItem, hasCaptions: Bool, qualityText: String?, errorText: String?, isLoading: Bool,
          skipLabel: String?, actions: PlayerActions, related: [VideoItem] = [], audioOnly: Bool = false, diagnostics: String? = nil, pathLabel: String? = nil,
+         chapters: [Chapter] = [], player: PlayerManager? = nil,
          @ViewBuilder surface: () -> Surface, @ViewBuilder playlistMenu: () -> Playlist, @ViewBuilder downloadMenu: () -> Download) {
         self.isLandscape = isLandscape; self.safeInsets = safeInsets; self.video = video; self.hasCaptions = hasCaptions; self.qualityText = qualityText
         self.errorText = errorText; self.isLoading = isLoading; self.skipLabel = skipLabel; self.actions = actions; self.related = related; self.audioOnly = audioOnly
-        self.diagnostics = diagnostics; self.pathLabel = pathLabel
+        self.diagnostics = diagnostics; self.pathLabel = pathLabel; self.chapters = chapters; self.player = player
         self.surface = surface(); self.playlistMenu = playlistMenu(); self.downloadMenu = downloadMenu()
     }
 
@@ -161,6 +165,10 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
                     }.font(.caption)
                 }
                 chips
+                // Kapitel und Schlaf-Timer steuern nur den eigenen Player, nicht den eingebetteten (`pathLabel`).
+                if let player, pathLabel == nil, !video.isLive, chapters.count > 1 {
+                    ChapterList(chapters: chapters, player: player).id(video.videoId)
+                }
                 if !related.isEmpty {
                     Text("Empfohlen").font(.headline).padding(.top, 12)
                     LazyVStack(alignment: .leading, spacing: 12) {
@@ -195,6 +203,7 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
                 if !video.isLive {
                     ChipButton(title: audioOnly ? "Mit Bild" : "Nur Ton", systemImage: audioOnly ? "play.rectangle" : "headphones", action: actions.toggleAudioOnly)
                 }
+                if let player, pathLabel == nil { SleepTimerMenu(player: player, chip: true) }
                 ChipButton(title: "Anderer Weg", systemImage: "arrow.triangle.branch", action: actions.showAlternatives)
                 ChipButton(title: "Später ansehen", systemImage: "clock", action: actions.watchLater)
                 if !gate.active, let url = ShareURL.video(video.videoId) {
@@ -272,6 +281,7 @@ struct PlayerScreen: View {
                         related: app.related,
                         audioOnly: app.lastAudioOnly,
                         diagnostics: errorText, pathLabel: useEmbedded ? "Eingebettet" : nil,
+                        chapters: app.chapters, player: player,
                         surface: {
                             if kids.block != nil { Color.black }  // Sperre: nichts darunter weiterlaufen lassen
                             else if useEmbedded { EmbeddedYouTubeView(videoId: v.videoId) }

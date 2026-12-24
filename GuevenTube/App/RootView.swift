@@ -8,6 +8,7 @@ struct RootView: View {
     @ObservedObject private var link = LinkModel.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var pendingPair: PairRequest?
+    @State private var showOfflineDownloads = false
     @ObservedObject private var notices = NoticeCenter.shared
     @ObservedObject private var net = NetworkMonitor.shared
     @StateObject private var router = TabRouter()
@@ -81,13 +82,16 @@ struct RootView: View {
                     Image(systemName: "wifi.slash")
                     Text("Offline – Downloads und Mediathek sind verfügbar").font(.footnote)
                     Spacer(minLength: 0)
-                    if router.tab != 2 { Button("Mediathek") { router.tab = 2 }.font(.footnote.weight(.semibold)) }
+                    Button("Downloads") { showOfflineDownloads = true }.font(.footnote.weight(.semibold))
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6).background(.regularMaterial)
             }
         }
         .overlay(alignment: .bottom) {
             NoticeBanner(center: notices).padding(.bottom, 96).animation(.default, value: notices.text)
+        }
+        .sheet(isPresented: $showOfflineDownloads) {
+            NavigationStack { DownloadsView().doneToolbar { showOfflineDownloads = false } }.noticeBanner()
         }
         .onChange(of: net.firstStatusOffline) { _, off in if off == true { router.tab = 2 } }
         .tint(GT.accent)

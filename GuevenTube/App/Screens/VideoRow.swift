@@ -13,6 +13,10 @@ struct VideoRow: View {
     var style: Style = .compact
     /// Standard: sofort abspielen. Der Kanal ersetzt das (Sheet erst schließen).
     var onPlay: (() -> Void)?
+    /// Nur auf der Startseite: „Nicht interessiert“ und „Kanal ausblenden“.
+    var canHide = false
+    /// Aus, wo mehrere Videos in einer Listenzeile liegen oder die Liste selbst „Später ansehen“ ist.
+    var swipeToSave = true
     @State private var branding: Branding = .original
     @ObservedObject private var gate = KidsGate.shared
 
@@ -24,10 +28,20 @@ struct VideoRow: View {
             }
         }
         .contextMenu { actions }
+        .swipeActions(edge: .leading) {
+            if swipeToSave { Button("Später ansehen", systemImage: "clock") { saveForLater() }.tint(.blue) }
+        }
         .task(id: item.videoId) {
             // Nur mit eingeschaltetem DeArrow (Video-IDs gehen dann an den DeArrow-Dienst); Fehler → Original.
             guard await AppEnvironment.shared.settings.current().deArrowEnabled, !item.isShort else { branding = .original; return }
             branding = (try? await AppEnvironment.shared.deArrow.branding(item.videoId)) ?? .original
+        }
+    }
+
+    private func saveForLater() {
+        Task {
+            await AppEnvironment.shared.library.addToWatchLater(item)
+            NoticeCenter.shared.show("Zu „Später ansehen“ hinzugefügt")
         }
     }
 
@@ -84,12 +98,18 @@ struct VideoRow: View {
             Button("Auf Fernseher abspielen", systemImage: "tv") { link.play(item) }
             Button("Beim Fernseher einreihen", systemImage: "text.badge.plus") { link.addToQueue(item) }
         }
-        Button("Später ansehen", systemImage: "clock") { Task { await AppEnvironment.shared.library.addToWatchLater(item) } }
+        Button("Später ansehen", systemImage: "clock") { saveForLater() }
         if !gate.active, let url = ShareURL.video(item.videoId) { ShareLink(item: url) { Label("Link teilen", systemImage: "square.and.arrow.up") } }
         // Kein eigenes `DownloadsModel` je Zeile: erst beim Antippen eins anlegen (es lebt, bis sein Einreihen-Task fertig ist).
         if !gate.active { DownloadQualityMenu { DownloadsModel().enqueue(item, quality: $0) } }
         if let id = item.channelId, let name = item.channelName {
             Button("Kanal „\(name)“ öffnen", systemImage: "person.crop.circle") { app.channelRoute = ChannelRef(channelId: id, name: name) }
+        }
+        if canHide {
+            Button("Nicht interessiert", systemImage: "hand.thumbsdown") { HiddenStore.shared.change { $0.hide(item) } }
+            if let name = item.channelName {
+                Button("Kanal „\(name)“ ausblenden", systemImage: "eye.slash") { HiddenStore.shared.change { $0.hideChannel(of: item) } }
+            }
         }
     }
 

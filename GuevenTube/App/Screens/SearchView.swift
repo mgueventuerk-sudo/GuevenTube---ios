@@ -29,7 +29,7 @@ struct SearchView: View {
             List {
                 if !searched, results.isEmpty, musicItems.isEmpty, !loading, query.isEmpty, !recent.isEmpty {
                     Section {
-                        ForEach(recent, id: \.self) { r in
+                        ForEach(recent.prefix(12), id: \.self) { r in
                             Button { query = r; Task { await run(r) } } label: { Label(r, systemImage: "clock.arrow.circlepath").foregroundStyle(.primary) }
                                 .listRowBackground(GT.background)
                         }
@@ -71,20 +71,32 @@ struct SearchView: View {
             .navigationTitle("Suche")
             .modeToolbar(picker: false)
             .task {
-                recent = await library.recentSearches()
+                recent = await library.recentSearches(limit: 30)
                 // Startargument `-screenshotQuery …` (nur CI-Bildschirmfotos): Suche automatisch ausführen.
                 if query.isEmpty, let q = UserDefaults.standard.string(forKey: "screenshotQuery"), !q.isEmpty { query = q; await run(q) }
             }
             .navigationDestination(for: MusicCollection.self) { MusicDetailView(collection: $0) }
             .searchable(text: $query, prompt: "Videos & Musik suchen")
+            .searchSuggestions {
+                ForEach(suggestions, id: \.self) { r in
+                    Button { query = r; Task { await run(r) } } label: { Label(r, systemImage: "clock.arrow.circlepath") }
+                }
+            }
             .searchScopes($scope) { ForEach(Scope.allCases) { Text($0.rawValue).tag($0) } }
             .onAppear { if query.isEmpty { scope = UserDefaults.standard.string(forKey: AppMode.key) == "music" ? .music : .all } }
             .onSubmit(of: .search) { Task { await run(query) } }
             .onChange(of: query) { _, new in
                 if new.isEmpty { generation += 1; results = []; musicItems = []; continuation = nil; correction = nil; error = nil; searched = false; loading = false
-                    Task { recent = await library.recentSearches() } }
+                    Task { recent = await library.recentSearches(limit: 30) } }
             }
         }
+    }
+
+    /// Passende frühere Suchen beim Tippen; keine mehr, sobald genau diese Eingabe gesucht wurde.
+    private var suggestions: [String] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, q != activeQuery else { return [] }
+        return Array(recent.filter { $0 != q && $0.localizedCaseInsensitiveContains(q) }.prefix(6))
     }
 
     private var visibleEmpty: Bool {
@@ -166,7 +178,7 @@ struct SearchView: View {
         case .row(let title, let items, _):
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline).padding(.horizontal, GT.Metric.page).padding(.top, 8)
-                ForEach(items, id: \.videoId) { VideoRow(item: $0, style: .compact).padding(.horizontal, GT.Metric.page) }
+                ForEach(items, id: \.videoId) { VideoRow(item: $0, style: .compact, swipeToSave: false).padding(.horizontal, GT.Metric.page) }
             }
             .listRowInsets(EdgeInsets()).listRowBackground(GT.background)
         }
@@ -189,7 +201,7 @@ struct SearchView: View {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         generation += 1; let gen = generation
-        Task { await library.addSearch(q) }
+        Task { await library.addSearch(q); recent = await library.recentSearches(limit: 30) }
         activeQuery = q; loading = true; error = nil; results = []; musicItems = []; continuation = nil; correction = nil
         defer { if gen == generation { loading = false } }
         // Musik parallel; ein Fehler dort darf die Videosuche nicht stören.

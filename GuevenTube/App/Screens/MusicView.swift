@@ -350,11 +350,14 @@ struct NowPlayingView: View {
                 NowPlayingFailure(player: player)
                 progress
                 controls
-                Button { showQueue = true } label: {
-                    Label("Warteschlange (\(music.queue.upcoming.count))", systemImage: "list.bullet")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                HStack(spacing: 8) {
+                    Button { showQueue = true } label: {
+                        Label("Warteschlange (\(music.queue.upcoming.count))", systemImage: "list.bullet")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.plain).glassSurface(Capsule())
+                    SleepTimerMenu(player: player)
                 }
-                .buttonStyle(.plain).glassSurface(Capsule())
                 lyricsSection(width: w)
             }
         }

@@ -318,6 +318,21 @@ public enum InnerTubeParser {
         return chapters.values.sorted { $0.startMs < $1.startMs }
     }
 
+    /// Ersatz ohne Kapiteldaten: Zeilen „0:00 Titel“ in der Beschreibung. Wie bei YouTube nur ab 0:00, mindestens drei, aufsteigend.
+    public static func parseChapters(description: String) -> [Chapter] {
+        var chapters: [Chapter] = []
+        for line in description.split(whereSeparator: \.isNewline) {
+            let rest = line.drop { " \t([-–•▶►".contains($0) }
+            let stamp = rest.prefix { "0123456789:".contains($0) }
+            let parts = stamp.split(separator: ":", omittingEmptySubsequences: false)
+            guard (2...3).contains(parts.count), parts.allSatisfy({ (1...3).contains($0.count) }), let seconds = parseDuration(String(stamp)) else { continue }
+            let title = rest.dropFirst(stamp.count).drop { " \t)]-–—:|".contains($0) }.trimmingCharacters(in: .whitespaces)
+            if !title.isEmpty { chapters.append(Chapter(title: title, startMs: seconds * 1000)) }
+        }
+        let ascending = zip(chapters, chapters.dropFirst()).allSatisfy { $0.startMs < $1.startMs }
+        return chapters.count >= 3 && chapters[0].startMs == 0 && ascending ? chapters : []
+    }
+
     private static func collectVideos(_ element: JSON, _ out: inout [VideoItem], _ seen: inout Set<String>) {
         switch element {
         case .object(let o):

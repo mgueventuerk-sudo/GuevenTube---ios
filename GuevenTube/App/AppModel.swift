@@ -25,6 +25,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var skipPrompt: SponsorSegment?
     /// Untertitelspuren des laufenden Videos (für das Transkript).
     @Published private(set) var captions: [CaptionTrack] = []
+    /// Kapitel des laufenden Videos: aus `next`, sonst aus Zeitstempeln der Beschreibung.
+    @Published private(set) var chapters: [Chapter] = []
+    /// Tempo je Kanal (nur auf diesem Gerät): Kanal des laufenden Videos und das zuletzt angewendete Tempo.
+    private static let speedsKey = "channelSpeeds"
+    private var speedKey: String?
+    private var appliedRate: Float = 1
+    private var speedObserver: AnyCancellable?
     private var skipPlanner: SponsorSkipPlanner?
     private var lastSavedAtMs: Int64 = 0
     private var task: Task<Void, Never>?
@@ -57,6 +64,9 @@ final class AppModel: ObservableObject {
             .sink { UIApplication.shared.isIdleTimerDisabled = $0 }
         player.onRouteRejected = { [weak self] label, _ in self?.retryWithNextRoute(label) ?? false }
         player.onPosition = { [weak self] ms in self?.handleSkip(ms) }
+        // Tempowahl im System-Player ändert `defaultRate`.
+        speedObserver = player.player.publisher(for: \.defaultRate).receive(on: DispatchQueue.main)
+            .sink { [weak self] rate in self?.rememberSpeed(rate) }
         // `receive`: `@Published` meldet vor dem Setzen; ein `play` direkt darin würde vom alten Zustand überschrieben.
         endObserver = player.$state.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] state in
             if state == .ended { self?.playNextInQueue() }
@@ -94,8 +104,10 @@ final class AppModel: ObservableObject {
     private func loadRelated(_ id: String) {
         Task { [weak self] in
             guard let self, let json = try? await env.innerTube.next(videoId: id) else { return }
-            let items = InnerTubeParser.parseWatchNext(json, videoId: id).related
-            if current?.videoId == id { related = items }
+            let data = InnerTubeParser.parseWatchNext(json, videoId: id)
+            guard current?.videoId == id else { return }
+            related = data.related
+            if !data.chapters.isEmpty { chapters = data.chapters }
         }
     }
 
@@ -132,6 +144,8 @@ final class AppModel: ObservableObject {
         if !isRouteRetry, current?.videoId != item.videoId { recoveredFor = nil }
         // Anderer Titel oder nichts Spielbares geladen: Player leeren und „lädt“ zeigen (Umschalten Bild↔Ton derselben ID läuft nahtlos weiter).
         if current?.videoId != item.videoId || needsPrepare { player.prepare(startAtMs: startAtMs ?? 0) }
+        if current?.videoId != item.videoId { chapters = [] }
+        speedKey = nil
         current = item
         skipPlanner = nil; skipPrompt = nil; captions = []
         playbackError = nil
@@ -153,6 +167,7 @@ final class AppModel: ObservableObject {
                     + "\nPO-Token: " + potStatus
                 try Task.checkCancellation()
                 captions = resolved.playerData.captions
+                if chapters.isEmpty { chapters = InnerTubeParser.parseChapters(description: resolved.playerData.details?.shortDescription ?? "") }
                 var video = item
                 if video.title == video.videoId, let details = resolved.playerData.details, !details.title.isEmpty {
                     video.title = details.title
@@ -171,7 +186,12 @@ final class AppModel: ObservableObject {
                 else { resume = await env.library.resumePositionMs(item.videoId) }
                 // Ein neueres play() darf nicht von diesem veralteten Aufruf überschrieben werden.
                 try Task.checkCancellation()
-                player.setRate(settings.defaultPlaybackSpeed)
+                // Musik behält das Standard-Tempo.
+                let channel = context == .video ? resolved.playerData.details?.channelId ?? video.channelId : nil
+                let stored = channel.flatMap { (UserDefaults.standard.dictionary(forKey: Self.speedsKey)?[$0] as? NSNumber)?.floatValue }
+                appliedRate = stored ?? settings.defaultPlaybackSpeed
+                speedKey = channel
+                player.setRate(appliedRate)
                 #if os(iOS)
                 player.player.audiovisualBackgroundPlaybackPolicy = settings.backgroundPlayback ? .continuesIfPossible : .automatic
                 #endif
@@ -315,6 +335,14 @@ final class AppModel: ObservableObject {
             await env.library.saveProgress(videoId: item.videoId, positionMs: ms, durationMs: duration, title: title,
                                            channelName: channel, thumbnailUrl: item.thumbnailUrl)
         }
+    }
+
+    private func rememberSpeed(_ rate: Float) {
+        guard let speedKey, rate > 0, rate != appliedRate else { return }
+        appliedRate = rate
+        var speeds = UserDefaults.standard.dictionary(forKey: Self.speedsKey) ?? [:]
+        speeds[speedKey] = Double(rate)
+        UserDefaults.standard.set(speeds, forKey: Self.speedsKey)
     }
 
     private func handleSkip(_ ms: Int64) {

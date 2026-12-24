@@ -34,6 +34,11 @@ struct SettingsView: View {
                     ForEach(SettingsStore.playbackSpeeds, id: \.self) { Text(String(format: "%.2g×", $0)).tag($0) }
                 }
             }
+            Section("Startseite") {
+                Toggle("Gesehenes ausblenden", isOn: binding(\.hideWatched))
+                Toggle("Abos zuerst", isOn: binding(\.homeSubscriptionsFirst))
+                NavigationLink("Ausgeblendet") { HiddenContentView() }
+            }
             Section("SponsorBlock") {
                 Toggle("Aktiv", isOn: binding(\.sponsorBlockEnabled))
                 if model.settings.sponsorBlockEnabled {
@@ -74,6 +79,7 @@ struct SettingsView: View {
             Section("Titel") { Toggle("DeArrow (bessere Titel und Vorschaubilder)", isOn: binding(\.deArrowEnabled)) }
             // Build = Nummer des CI-Laufs: damit lässt sich erkennen, ob die neueste Version installiert ist.
             Section("App") {
+                NavigationLink("Wiedergabe-Diagnose") { DiagnosticsView() }
                 LabeledContent("Version", value: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") (Build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))")
             }
         }

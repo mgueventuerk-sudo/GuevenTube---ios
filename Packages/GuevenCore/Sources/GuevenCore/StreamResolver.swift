@@ -176,6 +176,8 @@ public actor StreamResolver {
     private var nextToken = 0
     private var poTokenDemand = false
     private var warm = false
+    /// Protokoll der letzten Auflösungen für die Diagnose-Seite (ohne persönliche Daten).
+    public nonisolated let diagnostics = ResolveDiagnostics()
 
     /// Zuletzt angefragtes Video – der Wiedergabe-Test prüft bevorzugt genau dieses.
     public private(set) var lastRequestedVideoId: String?
@@ -314,9 +316,26 @@ public actor StreamResolver {
     private func abandonInFlight(_ videoId: String) { inFlight[videoId] = nil; inFlightToken[videoId] = nil }
 
     private func resolveFresh(_ videoId: String, _ token: Int) async throws -> ResolvedPlayback {
+        let start = nowMs()
+        var tokens: PoTokens?
+        func log(route: String?, success: Bool, attempts: [ClientAttempt]) {
+            diagnostics.record(date: Date(timeIntervalSince1970: Double(start) / 1000), durationMs: nowMs() - start,
+                               success: success, route: route, tokens: tokens, attempts: attempts)
+        }
+        do {
+            let resolved = try await resolveWithRetries(videoId, token, tokens: &tokens)
+            log(route: resolved.clientLabel, success: true, attempts: resolved.attempts)
+            return resolved
+        } catch let error as PlaybackUnavailableError {
+            log(route: nil, success: false, attempts: error.attempts)
+            throw error
+        }
+    }
+
+    private func resolveWithRetries(_ videoId: String, _ token: Int, tokens: inout PoTokens?) async throws -> ResolvedPlayback {
         let deadline = nowMs() + totalTimeoutMs()
         let kinds = KindSet()
-        var tokens = await initialTokens(videoId, visitor: await endpoint.currentVisitorData())
+        tokens = await initialTokens(videoId, visitor: await endpoint.currentVisitorData())
         let resolved: ResolvedPlayback
         do {
             resolved = try await resolveRoutes(videoId, tokens: tokens, timeoutMs: max(deadline - nowMs(), timings.minRetryMs), kinds: kinds)

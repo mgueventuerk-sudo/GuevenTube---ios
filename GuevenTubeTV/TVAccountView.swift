@@ -75,6 +75,10 @@ struct TVAccountView: View {
                     Text("Apple TV hat keinen eingebetteten YouTube-Player und erzeugt keinen PO-Token. Es gelten nur Wege ohne Token.")
                         .font(.subheadline).foregroundStyle(.secondary)
 
+                    Text("Startseite").tvSection().padding(.top, 20)
+                    toggleRow("Neues aus deinen Abos zuerst", on: settings.settings.homeSubscriptionsFirst) { on in settings.change { $0.homeSubscriptionsFirst = on } }
+                    toggleRow("Gesehene Videos ausblenden", on: settings.settings.hideWatched) { on in settings.change { $0.hideWatched = on } }
+
                     Text("App").tvSection().padding(.top, 20)
                     // Build = Nummer des CI-Laufs: damit lässt sich erkennen, ob die neueste Version installiert ist.
                     Text("Version \(Self.version) (Build \(Self.build))").font(.callout).foregroundStyle(.secondary)
@@ -113,6 +117,16 @@ struct TVAccountView: View {
             pin = ""
             pinMessage = await apply()
         }
+    }
+
+    private func toggleRow(_ title: String, on: Bool, set: @escaping (Bool) -> Void) -> some View {
+        Button { set(!on) } label: {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(on ? "An" : "Aus").foregroundStyle(on ? GT.accent : .secondary)
+            }.padding(20)
+        }.buttonStyle(TVRowStyle())
     }
 
     private func menuRow<P: View>(_ title: String, @ViewBuilder _ picker: () -> P) -> some View {
