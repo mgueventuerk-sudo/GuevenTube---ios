@@ -1,6 +1,6 @@
 import XCTest
 
-/// Oberflächentests im iPhone-Simulator. Die Tests mit Netz (Suche, Wiedergabe) laufen gegen echtes YouTube.
+/// Oberflächentests im iPhone-Simulator. Suche und Videowiedergabe laufen gegen echtes YouTube; Musik- und Audit-Tests nutzen `-offlineMock`.
 final class GuevenTubeUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
 
@@ -66,9 +66,10 @@ final class GuevenTubeUITests: XCTestCase {
     }
 
     func testMusicPlaybackAndNext() {
-        let app = launch(["-tab", "1", "-appMode", "music", "-screenshotQuery", "Daft Punk One More Time"])
+        // Offline: YouTube verlangt von CI-Servern eine Bot-Prüfung. Geprüft wird Auflösen → Abspielen → Weiter mit lokaler Tonspur.
+        let app = launch(["-tab", "1", "-appMode", "music", "-offlineMock", "YES", "-screenshotQuery", "musik"])
         XCTAssertTrue(app.cells.firstMatch.waitForExistence(timeout: 60), "Musiksuche ohne Ergebnis")
-        let row = app.staticTexts["One More Time"].firstMatch
+        let row = app.staticTexts["Mock Titel Eins"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), "Titelzeile fehlt")
         row.tap()
         let mini = app.buttons["Player öffnen"]
@@ -143,7 +144,8 @@ final class GuevenTubeUITests: XCTestCase {
     }
 
     func testAuditStartMusic() throws {
-        let app = launch(["-tab", "0"])
+        // Feste Inhalte: Live-Texte unter der halbtransparenten Tab-Leiste ließen den Kontrast-Befund zufällig kippen.
+        let app = launch(["-tab", "0", "-offlineMock", "YES"])
         let music = app.segmentedControls.buttons["Musik"]
         XCTAssertTrue(music.waitForExistence(timeout: 20)); music.tap()
         // Die Wahl wird gespeichert: zurück auf Video, sonst laufen spätere Tests ohne `-appMode` in der Musik-Welt.
@@ -152,8 +154,8 @@ final class GuevenTubeUITests: XCTestCase {
     }
 
     func testAuditSearchWithResults() throws {
-        let app = launch(["-tab", "1", "-appMode", "video", "-screenshotQuery", "Daft Punk"])
-        XCTAssertTrue(app.cells.firstMatch.waitForExistence(timeout: 60), "Suche ohne Ergebnis")
+        let app = launch(["-tab", "1", "-appMode", "video", "-offlineMock", "YES", "-screenshotQuery", "egal"])
+        XCTAssertTrue(app.staticTexts["Mock Ergebnis Eins"].waitForExistence(timeout: 60), "Suche ohne Ergebnis")
         try audit(app)
     }
 
@@ -172,8 +174,8 @@ final class GuevenTubeUITests: XCTestCase {
     }
 
     func testAuditMusicMiniAndFullPlayer() throws {
-        let app = launch(["-tab", "1", "-appMode", "music", "-screenshotQuery", "Daft Punk One More Time"])
-        let row = app.staticTexts["One More Time"].firstMatch
+        let app = launch(["-tab", "1", "-appMode", "music", "-offlineMock", "YES", "-screenshotQuery", "musik"])
+        let row = app.staticTexts["Mock Titel Eins"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 60), "Musiksuche ohne Ergebnis")
         row.tap()
         let mini = app.buttons["Player öffnen"]
@@ -200,7 +202,7 @@ final class GuevenTubeUITests: XCTestCase {
     /// - Dynamic Type: bekannte Lücke (feste Schriftgrößen), wird nur protokolliert.
     /// - System-Suchfeld: Platzhalter, „Clear text“ und die unbeschriftete Löschen-Taste.
     private func audit(_ app: XCUIApplication) throws {
-        try app.performAccessibilityAudit { issue in
+        let handle: (XCUIAccessibilityAuditIssue) -> Bool = { issue in
             let label = issue.element?.label ?? ""
             let d = "\(issue.auditType.rawValue) · \(issue.compactDescription) · \(issue.element == nil ? "-" : label)"
             let a = XCTAttachment(string: d); a.name = "audit"; a.lifetime = .keepAlways; self.add(a)
@@ -213,6 +215,11 @@ final class GuevenTubeUITests: XCTestCase {
             if label == "Videos & Musik suchen" || label == "Clear text" { return true }
             if issue.auditType == .sufficientElementDescription, element.elementType == .button, label.isEmpty { return true }
             return false
+        }
+        do { try app.performAccessibilityAudit(for: .all, handle) }
+        catch let error as NSError where error.code == -56 {
+            // „Audit failed to complete in time“: Zeitüberschreitung des Prüfwerkzeugs, kein Befund. Genau ein neuer Versuch.
+            try app.performAccessibilityAudit(for: .all, handle)
         }
     }
 
