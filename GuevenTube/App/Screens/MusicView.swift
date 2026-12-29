@@ -16,19 +16,7 @@ struct MusicView: View {
                 }
                 if !music.searchQuery.isEmpty { filterChips }
                 if let e = music.error { Text(e).foregroundStyle(music.sections.isEmpty ? Color.secondary : Color.red) }
-                ForEach(music.sections.keyed { $0.title + "|" + ($0.items.first?.key ?? "") }) { row in
-                    let index = row.offset, section = row.element
-                    Section(section.title) {
-                        let songs = section.items.compactMap { item -> MusicSong? in if case .song(let s) = item { return s }; return nil }
-                        ForEach(section.items.keyed(by: \.key)) { entry in
-                            let i = entry.offset, item = entry.element
-                            row(item, songs: songs)
-                                .onAppear {
-                                    if index == music.sections.count - 1, i >= section.items.count - 3 { Task { await music.loadMore() } }
-                                }
-                        }
-                    }
-                }
+                ForEach(music.sections.keyed(by: \.listKey)) { sectionView($0) }
                 if music.loadingMore { ProgressView().frame(maxWidth: .infinity) }
             }
             .gtList()
@@ -46,6 +34,20 @@ struct MusicView: View {
             .navigationDestination(for: MusicCollection.self) { MusicDetailView(collection: $0) }
             .refreshable { if music.searchQuery.isEmpty { await music.loadHome() } else { await music.search(music.searchQuery) } }
             .task { if music.sections.isEmpty { await music.loadHome() } }
+        }
+    }
+
+    /// Eigene Funktion, damit der Type-Checker die Liste in vertretbarer Zeit prüft.
+    private func sectionView(_ keyed: Keyed<MusicSection>) -> some View {
+        let index = keyed.offset, section = keyed.element
+        let songs = section.items.compactMap { item -> MusicSong? in if case .song(let s) = item { return s }; return nil }
+        return Section(section.title) {
+            ForEach(section.items.keyed(by: \.key)) { entry in
+                row(entry.element, songs: songs)
+                    .onAppear {
+                        if index == music.sections.count - 1, entry.offset >= section.items.count - 3 { Task { await music.loadMore() } }
+                    }
+            }
         }
     }
 
@@ -576,7 +578,7 @@ struct MusicDetailView: View {
                         }
                     }
                 }
-                ForEach(d.sections.keyed { $0.title + "|" + ($0.items.first?.key ?? "") }) { row in
+                ForEach(d.sections.keyed(by: \.listKey)) { row in
                     let section = row.element
                     Section(section.title) {
                         ForEach(section.items.keyed(by: \.key)) { entry in

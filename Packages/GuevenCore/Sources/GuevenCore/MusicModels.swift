@@ -80,6 +80,8 @@ public struct MusicSection: Equatable, Hashable, Sendable {
     public var title: String
     public var items: [MusicItem]
     public init(title: String, items: [MusicItem]) { self.title = title; self.items = items }
+    /// Listenkennung aus Überschrift und erstem Eintrag.
+    public var listKey: String { title + "|" + (items.first?.key ?? "") }
 }
 
 public struct MusicPage: Equatable, Sendable {
