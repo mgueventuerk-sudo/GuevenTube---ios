@@ -87,7 +87,9 @@ final class MusicModel: ObservableObject {
             // Endet hier die Wiedergabe, muss der Grund sichtbar sein (sonst steht die Musik stumm auf Pause).
             #if os(iOS)
             if self.consecutiveSkips >= 3 || self.queue.upcoming.isEmpty {
-                NoticeCenter.shared.show(self.app.playbackError ?? "Der Titel lässt sich nicht abspielen.")
+                // Nur die erste Zeile: Die Liste der Abspielwege passt nicht in einen Hinweis.
+                let reason = self.app.playbackError ?? "Der Titel lässt sich nicht abspielen."
+                NoticeCenter.shared.show(String(reason.prefix { $0 != "\n" }))
             }
             #endif
             guard self.consecutiveSkips < 3 else { return }
