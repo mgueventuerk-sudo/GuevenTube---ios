@@ -1,6 +1,6 @@
 import XCTest
 
-/// Oberflächentests im iPhone-Simulator. Die Tests mit Netz (Suche, Wiedergabe) laufen gegen echtes YouTube.
+/// Oberflächentests im iPhone-Simulator. Suche und Videowiedergabe laufen gegen echtes YouTube; Musik- und Audit-Tests nutzen `-offlineMock`.
 final class GuevenTubeUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
 
@@ -66,9 +66,10 @@ final class GuevenTubeUITests: XCTestCase {
     }
 
     func testMusicPlaybackAndNext() {
-        let app = launch(["-tab", "1", "-appMode", "music", "-screenshotQuery", "Daft Punk One More Time"])
+        // Offline: YouTube verlangt von CI-Servern eine Bot-Prüfung. Geprüft wird Auflösen → Abspielen → Weiter mit lokaler Tonspur.
+        let app = launch(["-tab", "1", "-appMode", "music", "-offlineMock", "YES", "-screenshotQuery", "egal"])
         XCTAssertTrue(app.cells.firstMatch.waitForExistence(timeout: 60), "Musiksuche ohne Ergebnis")
-        let row = app.staticTexts["One More Time"].firstMatch
+        let row = app.staticTexts["Mock Titel Eins"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), "Titelzeile fehlt")
         row.tap()
         let mini = app.buttons["Player öffnen"]
@@ -143,7 +144,8 @@ final class GuevenTubeUITests: XCTestCase {
     }
 
     func testAuditStartMusic() throws {
-        let app = launch(["-tab", "0"])
+        // Feste Inhalte: Live-Texte unter der halbtransparenten Tab-Leiste ließen den Kontrast-Befund zufällig kippen.
+        let app = launch(["-tab", "0", "-offlineMock", "YES"])
         let music = app.segmentedControls.buttons["Musik"]
         XCTAssertTrue(music.waitForExistence(timeout: 20)); music.tap()
         // Die Wahl wird gespeichert: zurück auf Video, sonst laufen spätere Tests ohne `-appMode` in der Musik-Welt.
@@ -152,8 +154,8 @@ final class GuevenTubeUITests: XCTestCase {
     }
 
     func testAuditSearchWithResults() throws {
-        let app = launch(["-tab", "1", "-appMode", "video", "-screenshotQuery", "Daft Punk"])
-        XCTAssertTrue(app.cells.firstMatch.waitForExistence(timeout: 60), "Suche ohne Ergebnis")
+        let app = launch(["-tab", "1", "-appMode", "video", "-offlineMock", "YES", "-screenshotQuery", "egal"])
+        XCTAssertTrue(app.staticTexts["Mock Ergebnis Eins"].waitForExistence(timeout: 60), "Suche ohne Ergebnis")
         try audit(app)
     }
 
@@ -172,8 +174,8 @@ final class GuevenTubeUITests: XCTestCase {
     }
 
     func testAuditMusicMiniAndFullPlayer() throws {
-        let app = launch(["-tab", "1", "-appMode", "music", "-screenshotQuery", "Daft Punk One More Time"])
-        let row = app.staticTexts["One More Time"].firstMatch
+        let app = launch(["-tab", "1", "-appMode", "music", "-offlineMock", "YES", "-screenshotQuery", "egal"])
+        let row = app.staticTexts["Mock Titel Eins"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 60), "Musiksuche ohne Ergebnis")
         row.tap()
         let mini = app.buttons["Player öffnen"]
