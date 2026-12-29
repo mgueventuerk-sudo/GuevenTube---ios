@@ -21,8 +21,13 @@ final class OfflineMockTransportTests: XCTestCase {
         }
     }
 
-    private func musicReq(_ path: String) -> HTTPRequest {
-        var r = req(path); r.body = Data(#"{"context":{"client":{"clientName":"WEB_REMIX"}}}"#.utf8); return r
+    private func musicReq(_ path: String, query: String = "musik") -> HTTPRequest {
+        var r = req(path); r.body = Data(#"{"context":{"client":{"clientName":"WEB_REMIX"}},"query":"\#(query)"}"#.utf8); return r
+    }
+
+    func testOtherQueriesHaveNoMusicHits() async throws {
+        let r = try await OfflineMockTransport().send(musicReq("/youtubei/v1/search", query: "egal"))
+        XCTAssertEqual(r.code, 404)
     }
 
     func testMusicSearchAndHomeAreParsableSongs() async throws {

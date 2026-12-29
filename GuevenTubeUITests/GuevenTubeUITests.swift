@@ -67,7 +67,7 @@ final class GuevenTubeUITests: XCTestCase {
 
     func testMusicPlaybackAndNext() {
         // Offline: YouTube verlangt von CI-Servern eine Bot-Prüfung. Geprüft wird Auflösen → Abspielen → Weiter mit lokaler Tonspur.
-        let app = launch(["-tab", "1", "-appMode", "music", "-offlineMock", "YES", "-screenshotQuery", "egal"])
+        let app = launch(["-tab", "1", "-appMode", "music", "-offlineMock", "YES", "-screenshotQuery", "musik"])
         XCTAssertTrue(app.cells.firstMatch.waitForExistence(timeout: 60), "Musiksuche ohne Ergebnis")
         let row = app.staticTexts["Mock Titel Eins"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), "Titelzeile fehlt")
@@ -174,7 +174,7 @@ final class GuevenTubeUITests: XCTestCase {
     }
 
     func testAuditMusicMiniAndFullPlayer() throws {
-        let app = launch(["-tab", "1", "-appMode", "music", "-offlineMock", "YES", "-screenshotQuery", "egal"])
+        let app = launch(["-tab", "1", "-appMode", "music", "-offlineMock", "YES", "-screenshotQuery", "musik"])
         let row = app.staticTexts["Mock Titel Eins"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 60), "Musiksuche ohne Ergebnis")
         row.tap()
@@ -202,7 +202,7 @@ final class GuevenTubeUITests: XCTestCase {
     /// - Dynamic Type: bekannte Lücke (feste Schriftgrößen), wird nur protokolliert.
     /// - System-Suchfeld: Platzhalter, „Clear text“ und die unbeschriftete Löschen-Taste.
     private func audit(_ app: XCUIApplication) throws {
-        try app.performAccessibilityAudit { issue in
+        let handle: (XCUIAccessibilityAuditIssue) -> Bool = { issue in
             let label = issue.element?.label ?? ""
             let d = "\(issue.auditType.rawValue) · \(issue.compactDescription) · \(issue.element == nil ? "-" : label)"
             let a = XCTAttachment(string: d); a.name = "audit"; a.lifetime = .keepAlways; self.add(a)
@@ -215,6 +215,11 @@ final class GuevenTubeUITests: XCTestCase {
             if label == "Videos & Musik suchen" || label == "Clear text" { return true }
             if issue.auditType == .sufficientElementDescription, element.elementType == .button, label.isEmpty { return true }
             return false
+        }
+        do { try app.performAccessibilityAudit(for: .all, handle) }
+        catch let error as NSError where error.code == -56 {
+            // „Audit failed to complete in time“: Zeitüberschreitung des Prüfwerkzeugs, kein Befund. Genau ein neuer Versuch.
+            try app.performAccessibilityAudit(for: .all, handle)
         }
     }
 

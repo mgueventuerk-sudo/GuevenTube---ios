@@ -12,10 +12,14 @@ public struct OfflineMockTransport: HTTPTransport {
     public init() {}
 
     public func send(_ request: HTTPRequest) async throws -> HTTPResponse {
-        let music = request.body.map { String(decoding: $0, as: UTF8.self).contains("WEB_REMIX") } ?? false
+        let body = request.body.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let music = body.contains("WEB_REMIX")
         let path = request.url.path
         let json: String
-        if path.hasSuffix("/search") { json = music ? Self.musicJSON : Self.searchJSON }
+        // Die globale Suche fragt Videos und Musik zugleich ab. Musiktreffer nur auf die Anfrage `musik`, sonst schöben sie
+        // in den Video-Tests die Videotreffer aus dem sichtbaren Bereich.
+        if path.hasSuffix("/search"), !music { json = Self.searchJSON }
+        else if path.hasSuffix("/search"), body.contains(#""query":"musik""#) { json = Self.musicJSON }
         else if path.hasSuffix("/browse"), music { json = Self.musicJSON }
         else if path.hasSuffix("/player") { json = try Self.playerJSON() }
         else { return HTTPResponse(code: 404) }
