@@ -92,7 +92,7 @@ struct PlayerContent<Surface: View, Playlist: View, Download: View>: View {
     }
 
     /// Eigenes Bedienfeld gibt es nur über dem eigenen Player.
-    private var hasOSD: Bool { player != nil && pathLabel == nil && errorText == nil }
+    private var hasOSD: Bool { player != nil && pathLabel == nil && errorText == nil && diagnostics == nil }
     private var controlsShown: Bool { !hasOSD || controlsVisible || osd.alwaysVisible }
 
     /// Wischen nach unten auf dem Bild minimiert (nichts geht verloren).

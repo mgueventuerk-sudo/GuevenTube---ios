@@ -24,3 +24,7 @@ Standard-YouTube-TV (grelle Kachelwand), Spielekonsolen-Neon, Glas-auf-Glas-Übe
 
 ## Accessibility & Inclusion
 VoiceOver-Labels für Icon-Buttons, Dynamic Type bleibt, Fokus nie nur über Farbe (Skalierung + Ring), Reduce Motion respektieren.
+
+## iPhone-App: bewusste Grenzen
+- Nur iPhone (`TARGETED_DEVICE_FAMILY: "1"`): kein iPad-Layout; auf dem iPad läuft die App im Kompatibilitätsmodus.
+- Oberfläche nur auf Deutsch, ohne String Catalog. Weitere Sprachen erst, wenn sie gebraucht werden.
