@@ -83,7 +83,14 @@ final class MusicModel: ObservableObject {
         }
         // Titel spielt nicht (auch nach automatischer Wiederherstellung): zum nächsten springen, höchstens 3× in Folge.
         app.onUnplayable = { [weak self] item in
-            guard let self, self.app.isMusicPlayback(of: item.videoId), item.videoId == self.queue.current?.videoId, self.consecutiveSkips < 3 else { return }
+            guard let self, self.app.isMusicPlayback(of: item.videoId), item.videoId == self.queue.current?.videoId else { return }
+            // Endet hier die Wiedergabe, muss der Grund sichtbar sein (sonst steht die Musik stumm auf Pause).
+            #if os(iOS)
+            if self.consecutiveSkips >= 3 || self.queue.upcoming.isEmpty {
+                NoticeCenter.shared.show(self.app.playbackError ?? "Der Titel lässt sich nicht abspielen.")
+            }
+            #endif
+            guard self.consecutiveSkips < 3 else { return }
             self.consecutiveSkips += 1
             self.next()
         }
