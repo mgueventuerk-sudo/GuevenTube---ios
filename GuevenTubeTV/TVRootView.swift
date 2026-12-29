@@ -135,20 +135,25 @@ struct TVRootView: View {
         }
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            TVTopBars(world: $world, tab: $tab, focus: $topFocus)
-            ZStack {
-                ForEach([0, 1, 2, 3, 4], id: \.self) { id in
-                    if visited.contains(id) || tab == id {
-                        page(id)
-                            .environment(\.tvTabId, id)
-                            .opacity(tab == id ? 1 : 0)
-                            .disabled(tab != id)
-                            .accessibilityHidden(tab != id)
-                    }
+    /// Aufgeteilt, damit der Type-Checker nicht an einem einzigen Ausdruck scheitert.
+    private var tabPages: some View {
+        ZStack {
+            ForEach([0, 1, 2, 3, 4], id: \.self) { id in
+                if visited.contains(id) || tab == id {
+                    page(id)
+                        .environment(\.tvTabId, id)
+                        .opacity(tab == id ? 1 : 0)
+                        .disabled(tab != id)
+                        .accessibilityHidden(tab != id)
                 }
             }
+        }
+    }
+
+    private var root: some View {
+        VStack(spacing: 0) {
+            TVTopBars(world: $world, tab: $tab, focus: $topFocus)
+            tabPages
         }
         // Gesperrt: nichts unter dem Sperrbild bleibt bedienbar. Ohne PIN nicht, sonst wäre „Konto“ zum Festlegen unerreichbar.
         .disabled(kids.block != nil && kids.hasPin)
@@ -176,6 +181,10 @@ struct TVRootView: View {
         // Die Musik-Startseite liegt im Modell und ist kontoabhängig.
         .onReceive(NotificationCenter.default.publisher(for: .tvSignedIn)) { _ in Task { await refreshAccount(); logins += 1 } }
         .onChange(of: reloadId) { old, _ in if old != nil, !music.sections.isEmpty { Task { await music.loadHome() } } }
+    }
+
+    var body: some View {
+        root
         .environmentObject(app)
         .environmentObject(music)
         .background(TVBackdrop())
