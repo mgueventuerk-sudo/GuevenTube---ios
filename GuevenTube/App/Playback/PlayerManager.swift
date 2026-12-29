@@ -242,6 +242,16 @@ final class PlayerManager: ObservableObject {
         wantsPlayback = true; prepared = true
     }
 
+    /// Vor dem Neu-Auflösen abgelaufener Adressen: anhalten und den laufenden Start verwerfen. Plan und Stand bleiben,
+    /// damit das folgende `play` die Pause-Absicht nicht zurücksetzt.
+    func suspendForRefresh(wantsPlayback: Bool) {
+        loadTask?.cancel(); watchdog?.cancel(); alternatives = []
+        startGeneration += 1
+        player.pause()
+        self.wantsPlayback = wantsPlayback; prepared = true
+        state = .loading
+    }
+
     /// Die Auflösung nach `prepare` ist endgültig gescheitert: nicht im Ladezustand hängen bleiben.
     func abortPrepare() {
         prepared = false

@@ -50,6 +50,21 @@ final class PlayerManagerTests: XCTestCase {
         XCTAssertEqual(pm.state, .idle, "verspäteter Fehler nach dem Stopp")
     }
 
+    /// Abgelaufene Adressen: Der Fehler geht an den Aufrufer statt in die Notwege.
+    func testExpiredPlanAsksForRefreshInsteadOfFallingBack() async {
+        let pm = PlayerManager()
+        var asked: Int64?
+        pm.onExpired = { position, _ in asked = position; return true }
+        var p = plan(.audioOnly(url: ""))
+        p.hlsFallbackUrl = dead
+        p.expiresAtMs = 0
+        pm.play(p, startAtMs: 7_000)
+        for _ in 0..<50 where asked == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+        XCTAssertEqual(asked, 7_000)
+        XCTAssertEqual(pm.plan?.source, .audioOnly(url: ""), "kein Notweg bei abgelaufenen Adressen")
+        pm.stop()
+    }
+
     func testSeekAndSkipNeverGoBelowZero() {
         let pm = PlayerManager()
         pm.skip(byMs: -5_000)

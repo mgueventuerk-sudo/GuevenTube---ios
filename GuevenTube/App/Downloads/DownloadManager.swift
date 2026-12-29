@@ -263,10 +263,15 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         // Erst melden, wenn Zusammenfügen und Statuswechsel fertig sind, sonst hält iOS die App mittendrin an.
-        let finish = { self.backgroundCompletion?(); self.backgroundCompletion = nil }
-        pendingWork.notify(queue: .main, execute: finish)
-        // Der Handler darf nie ausbleiben (iOS gibt nur begrenzt Zeit).
-        DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: finish)
+        DispatchQueue.main.async {
+            guard let handler = self.backgroundCompletion else { return }
+            self.backgroundCompletion = nil
+            var called = false
+            let finish = { if !called { called = true; handler() } }
+            self.pendingWork.notify(queue: .main, execute: finish)
+            // Der Handler darf nie ausbleiben (iOS gibt nur begrenzt Zeit).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: finish)
+        }
     }
 
     private let pendingWork = DispatchGroup()

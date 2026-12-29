@@ -353,8 +353,7 @@ final class AppModel: ObservableObject {
         lastExpiryRefresh = (item.videoId, Date())
         let audioOnly = lastAudioOnly, show = showPlayer, auto = autoplayAllowed
         let position = player.plan?.isLive == true ? 0 : positionMs
-        player.prepare(startAtMs: position)
-        if !wantsPlayback { player.pause() }
+        player.suspendForRefresh(wantsPlayback: wantsPlayback)
         Task { [weak self] in
             guard let self else { return }
             await env.resolver.invalidate(item.videoId)
