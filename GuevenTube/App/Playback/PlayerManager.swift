@@ -6,6 +6,14 @@ import Combine
 import os
 import GuevenCore
 
+/// Position und Dauer getrennt vom `PlayerManager`: Sie ändern sich 4-mal pro Sekunde, und nur Views, die sie anzeigen,
+/// sollen dann neu zeichnen.
+@MainActor
+final class PlaybackClock: ObservableObject {
+    @Published fileprivate(set) var positionMs: Int64 = 0
+    @Published fileprivate(set) var durationMs: Int64 = 0
+}
+
 /// Spielt einen `PlaybackPlan` mit AVPlayer ab. Apple-only, bis zum ersten Mac-Lauf ungetestet.
 /// Getrennte Bild-/Tonströme werden per `AVMutableComposition` zu einem Item zusammengesetzt (ersetzt DASH).
 @MainActor
@@ -25,12 +33,29 @@ final class PlayerManager: ObservableObject {
     /// Beim Titelwechsel läuft kurz kein Ton: ohne Hintergrund-Auftrag hält iOS die App bei gesperrtem Bildschirm an.
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     /// Der System-Player, der gerade Bild-in-Bild zeigt (schwach: verschwindet er, gilt PiP als beendet).
-    weak var pictureInPictureOwner: AnyObject?
+    weak var pictureInPictureOwner: AnyObject? { didSet { applyLimits() } }
+    /// Ist eine Bildfläche auf dem Schirm (Player oder Mini-Player)? Ohne Bild wird die Video-Bitrate gedeckelt.
+    var isSurfaceShown = true { didSet { if isSurfaceShown != oldValue { applyLimits() } } }
+    private var isInBackground = false { didSet { if isInBackground != oldValue { applyLimits() } } }
+    private var visibilityObservers: [AnyCancellable] = []
+    /// Wartet der Player während der Wiedergabe auf Daten?
+    @Published private(set) var isBuffering = false
+    /// Breite/Höhe des Bildes, sobald bekannt (Shorts < 1).
+    @Published private(set) var videoAspect: Double?
     /// Schlaf-Timer „Ende des Videos/Titels“: einmalig am Ende pausieren, statt `.ended` zu melden (kein Autoplay/nächster Titel).
     var onSleepAtEnd: (() -> Void)?
     private var sleptAtEnd = false
-    @Published private(set) var positionMs: Int64 = 0
-    @Published private(set) var durationMs: Int64 = 0
+    let clock = PlaybackClock()
+    private(set) var positionMs: Int64 {
+        get { clock.positionMs }
+        set { if clock.positionMs != newValue { clock.positionMs = newValue } }
+    }
+    private(set) var durationMs: Int64 {
+        get { clock.durationMs }
+        set { if clock.durationMs != newValue { clock.durationMs = newValue } }
+    }
+    /// Die Stream-Adressen sind abgelaufen: Der Aufrufer löst neu auf. `true` = er übernimmt.
+    var onExpired: ((_ positionMs: Int64, _ wantsPlayback: Bool) -> Bool)?
     /// Dauer, die der Strom selbst meldet (ungekürzt); `durationMs` ist darauf begrenzt, wenn sie unplausibel lang ist.
     private(set) var streamDurationMs: Int64 = 0
     /// Nur bei unplausibler Stromdauer: Messwerte des Stroms (itag, `dur`, `clen`, Spurdaten) zur Ursachensuche, im Player sichtbar.
@@ -71,6 +96,8 @@ final class PlayerManager: ObservableObject {
         // sonst zeigen Play-Taste, Sperrbildschirm und Kindermodus-Zeitzähler etwas Falsches.
         statusObserver = player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).sink { [weak self] status in
             guard let self else { return }
+            let waiting = status == .waitingToPlayAtSpecifiedRate && self.state == .playing
+            if self.isBuffering != waiting { self.isBuffering = waiting }
             // Sperre (Kindermodus): auch Starts an der App vorbei (System-Player, Bild-in-Bild) sofort anhalten.
             if status != .paused, self.isBlocked { self.player.pause(); return }
             if status == .paused {
@@ -82,6 +109,11 @@ final class PlayerManager: ObservableObject {
             }
         }
         configureRemoteCommands()
+        for (name, background) in [(UIApplication.didEnterBackgroundNotification, true), (UIApplication.willEnterForegroundNotification, false)] {
+            NotificationCenter.default.publisher(for: name).sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.isInBackground = background }
+            }.store(in: &visibilityObservers)
+        }
         // Der Audio-Dienst des Systems wurde neu gestartet (selten): Sitzung neu aktivieren und denselben Weg an derselben Stelle neu starten.
         // Ungetestet auf dem Gerät: Apple verlangt dafür eigentlich einen neuen AVPlayer.
         resetObserver = NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)
@@ -161,7 +193,6 @@ final class PlayerManager: ObservableObject {
         // Ohne aktive Sitzung bricht die Wiedergabe im Hintergrund und bei gesperrtem Bildschirm ab.
         try? AVAudioSession.sharedInstance().setActive(true)
         alternatives = []
-        hlsMaxHeight = nil
         diag = resolveNote.map { [$0] } ?? []
         var first = plan
         if let hls = plan.hlsFallbackUrl, !plan.isLive {
@@ -173,7 +204,8 @@ final class PlayerManager: ObservableObject {
             case .separate(_, _, let height):
                 // Zwei getrennte Ströme zu einem Medium zusammensetzen hängt auf dem iPhone mit YouTube-DASH-URLs (Ladekreis ohne Ende).
                 // HLS spielt AVPlayer nativ: zuerst HLS (mit Höhenbegrenzung), die Zusammensetzung nur als Notweg.
-                first = viaHls; alternatives = [original]; hlsMaxHeight = height
+                viaHls.maxHeight = min(plan.maxHeight ?? height, height)
+                first = viaHls; alternatives = [original]
             case .progressive:
                 alternatives = [viaHls]
             case .audioOnly:
@@ -194,21 +226,30 @@ final class PlayerManager: ObservableObject {
             p.source = alt.source; p.qualityLabel = alt.label; p.hlsFallbackUrl = nil; p.ladder = []
             alternatives.append(p)
         }
-        diagnosedOnce = false
         start(first, startAtMs: startAtMs, info: info)
     }
 
     /// Ein anderer Titel wird aufgelöst: alten Ton, Ladevorgang, Stand und Plan verwerfen, damit nichts davon beim neuen landet.
     func prepare(startAtMs: Int64 = 0) {
-        loadTask?.cancel(); watchdog?.cancel(); alternatives = []; hlsMaxHeight = nil
+        loadTask?.cancel(); watchdog?.cancel(); alternatives = []
         startGeneration += 1
         player.pause()
         player.replaceCurrentItem(with: nil)
         itemObservers.removeAll()
-        plan = nil; info = nil; durationDiag = nil; startTiming = nil
+        plan = nil; info = nil; durationDiag = nil; startTiming = nil; videoAspect = nil
         state = .loading
         positionMs = startAtMs; durationMs = 0; streamDurationMs = 0
         wantsPlayback = true; prepared = true
+    }
+
+    /// Vor dem Neu-Auflösen abgelaufener Adressen: anhalten und den laufenden Start verwerfen. Plan und Stand bleiben,
+    /// damit das folgende `play` die Pause-Absicht nicht zurücksetzt.
+    func suspendForRefresh(wantsPlayback: Bool) {
+        loadTask?.cancel(); watchdog?.cancel(); alternatives = []
+        startGeneration += 1
+        player.pause()
+        self.wantsPlayback = wantsPlayback; prepared = true
+        state = .loading
     }
 
     /// Die Auflösung nach `prepare` ist endgültig gescheitert: nicht im Ladezustand hängen bleiben.
@@ -219,7 +260,6 @@ final class PlayerManager: ObservableObject {
 
     /// Weitere Wege, falls der erste fehlschlägt oder nicht rechtzeitig startet (HLS/Zusammensetzen, dann schlechtere Stufen).
     private var alternatives: [PlaybackPlan] = []
-    private var hlsMaxHeight: Int?
     private var watchdog: Task<Void, Never>?
     private var startGeneration = 0
     /// Was jeder Versuch ergeben hat (Weg, HTTP-Status, Tempo, Dateikopf): erscheint bei einem Fehler im Player.
@@ -269,21 +309,23 @@ final class PlayerManager: ObservableObject {
     }
 
     private var recoveringGeneration = -1
-    private var diagnosedOnce = false
 
-    /// Nach einem Fehler erst messen, was der Videoserver sagt (HTTP-Status), dann Notweg oder Fehleranzeige.
+    private static func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+
+    /// Nach einem Fehler: abgelaufene Adressen neu auflösen, sonst messen, was der Videoserver sagt (HTTP-Status),
+    /// dann Notweg oder Fehleranzeige.
     private func recover(startAtMs: Int64, info: NowPlaying?, error: Error?, generation: Int, fromWatchdog: Bool = false) {
         guard generation == startGeneration, recoveringGeneration != generation, let failed = plan else { return }
+        // Alle Notwege stammen aus derselben Auflösung und sind dann ebenfalls abgelaufen.
+        if failed.isExpired(nowMs: Self.nowMs()), onExpired?(startAtMs, wantsPlayback) == true { return }
         recoveringGeneration = generation
-        let full = !diagnosedOnce
-        diagnosedOnce = true
+        if let event = player.currentItem?.errorLog()?.events.last { diag.append("Player: \(event.errorStatusCode) \(event.errorDomain)") }
         Task { [weak self] in
-            let probes = await Self.probe(failed, full: full)
+            let probes = await Self.probe(failed)
             guard let self, generation == self.startGeneration else { return }
             // Während der Messung doch noch gestartet (nur langsames Netz): den laufenden Strom behalten.
             if fromWatchdog, self.state != .loading, self.player.currentItem?.status == .readyToPlay {
                 self.recoveringGeneration = -1
-                if full { self.diagnosedOnce = false }
                 return
             }
             self.diag.append(contentsOf: probes.lines)
@@ -299,7 +341,6 @@ final class PlayerManager: ObservableObject {
     private func fallbackOrFail(startAtMs: Int64, info: NowPlaying?, error: Error?) {
         if !alternatives.isEmpty {
             let next = alternatives.removeFirst()
-            hlsMaxHeight = nil
             start(next, startAtMs: startAtMs, info: info)
             return
         }
@@ -311,9 +352,9 @@ final class PlayerManager: ObservableObject {
         state = .failed(([detail] + diag).joined(separator: "\n"))
     }
 
-    /// Testet jede Adresse des Plans mit einer kleinen Bereichsanfrage (128 KB). Lehnt der Server den Standard mit 4xx ab,
-    /// werden Varianten probiert (andere Kopfzeilen, Bereich als Parameter); die erste, die klappt, wird für den Player übernommen.
-    nonisolated static func probe(_ plan: PlaybackPlan, full: Bool) async -> (lines: [String], badStatus: Int?, headers: [String: String]) {
+    /// Fragt je Adresse 2 Byte an: AVPlayer meldet bei Einzelströmen und Zusammensetzungen keinen HTTP-Status,
+    /// und davon hängt der Wechsel auf den nächsten Weg ab.
+    nonisolated static func probe(_ plan: PlaybackPlan) async -> (lines: [String], badStatus: Int?) {
         let targets: [(String, String)]
         switch plan.source {
         case .hls(let u): targets = [("HLS", u)]
@@ -321,79 +362,24 @@ final class PlayerManager: ObservableObject {
         case .audioOnly(let u): targets = [("Ton", u)]
         case .separate(let v, let a, _): targets = [("Bild", v), ("Ton", a)]
         }
-        struct Variant { let name: String; let headers: [String: String]; let rangeParam: Bool }
-        let yt = HTTPConstants.youtubeOrigin
-        let allVariants: [Variant] = [
-            Variant(name: "+Origin/Referer", headers: ["Origin": yt, "Referer": yt + "/"], rangeParam: false),
-            Variant(name: "Standard", headers: [:], rangeParam: false),
-            Variant(name: "TV-Cobalt-UA", headers: ["User-Agent": HTTPConstants.tvUserAgent, "Origin": yt, "Referer": HTTPConstants.youtubeTvReferer], rangeParam: false),
-            Variant(name: "Desktop-UA", headers: ["User-Agent": HTTPConstants.desktopUserAgent, "Origin": yt, "Referer": yt + "/"], rangeParam: false),
-            Variant(name: "range-Parameter", headers: [:], rangeParam: true),
-        ]
-        // Alle Varianten nur beim ersten Weg; die Notwege prüfen die zwei wahrscheinlichsten (spart Wartezeit).
-        let variants = full ? allVariants : Array(allVariants.prefix(2))
-        func fetch(_ url: URL, _ v: Variant) async -> (status: Int, type: String, bytes: Int, ms: Int, head: String, text: String, error: String?, family: String) {
-            var u = url
-            if v.rangeParam, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-                c.queryItems = (c.queryItems ?? []) + [URLQueryItem(name: "range", value: "0-131071")]
-                u = c.url ?? url
-            }
-            var r = URLRequest(url: u); r.timeoutInterval = 6
-            r.setValue(plan.userAgent, forHTTPHeaderField: "User-Agent")
-            if !v.rangeParam { r.setValue("bytes=0-131071", forHTTPHeaderField: "Range") }
-            for (k, val) in v.headers { r.setValue(val, forHTTPHeaderField: k) }
-            let t0 = Date()
-            let family = ConnectionFamily()
+        var lines: [String] = []
+        for (name, url) in targets {
+            guard let u = URL(string: url), !u.isFileURL else { continue }
+            var request = URLRequest(url: u)
+            request.timeoutInterval = 6
+            for (key, value) in headers(for: plan) { request.setValue(value, forHTTPHeaderField: key) }
+            request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
             do {
-                let (data, resp) = try await URLSessionTransport.cookieFreeSession.data(for: r, delegate: family)
-                let h = resp as? HTTPURLResponse
-                let type = h?.value(forHTTPHeaderField: "Content-Type") ?? "?"
-                let ms = max(Int(Date().timeIntervalSince(t0) * 1000), 1)
-                var text = ""
-                if type.contains("text") || type.contains("json") || type.contains("mpegurl") || type.contains("xml") {
-                    text = " „" + String(decoding: data.prefix(50), as: UTF8.self).replacingOccurrences(of: "\n", with: " ") + "“"
-                }
-                return (h?.statusCode ?? 0, type, data.count, ms, data.prefix(8).map { String(format: "%02x", $0) }.joined(), text, nil, family.label)
+                let (_, response) = try await URLSessionTransport.cookieFreeSession.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                lines.append("\(plan.qualityLabel) \(name): HTTP \(status)")
+                if status >= 400 { return (lines, status) }
             } catch {
                 let ns = error as NSError
-                return (0, "", 0, Int(Date().timeIntervalSince(t0) * 1000), "", "", "\(ns.domain) \(ns.code)", family.label)
+                lines.append("\(plan.qualityLabel) \(name): \(ns.domain) \(ns.code)")
             }
         }
-        var lines: [String] = [], bad: Int?, chosen: [String: String] = [:]
-        for (name, url) in targets {
-            guard let u = URL(string: url) else { lines.append("\(name): ungültige Adresse"); continue }
-            let tag = "\(plan.qualityLabel) \(name) \((u.host ?? "?").prefix(14))"
-            var ok = false
-            for (index, v) in variants.enumerated() {
-                // Nach einer funktionierenden Variante für den ersten Strom gleich diese für den zweiten zuerst, sonst der Reihe nach.
-                let res = await fetch(u, v)
-                let good = (200..<300).contains(res.status)
-                if let e = res.error { lines.append("\(tag) \(v.name): \(e) \(res.ms)ms") }
-                else { lines.append("\(tag) \(v.name) via \(res.family): HTTP \(res.status) \(res.type) \(res.bytes)B \(res.ms)ms (\(res.bytes / res.ms) kB/s) [\(res.head)]\(res.text)") }
-                if good {
-                    ok = true
-                    if !v.rangeParam { for (k, val) in v.headers { chosen[k] = val } }
-                    break
-                }
-                // Nur bei echten Ablehnungen (4xx) Varianten durchprobieren; Netzwerkfehler und Erfolg beenden die Schleife.
-                if !(400..<500).contains(res.status) || index == variants.count - 1 { bad = res.status >= 400 ? res.status : bad; break }
-            }
-            // Ist ein Strom abgelehnt, ist der Weg unbrauchbar: den zweiten nicht mehr testen.
-            if !ok && bad != nil { break }
-        }
-        // IP-Familie, an die die Adresse gebunden ist (nur v4/v6, nie die Adresse selbst).
-        if full, let first = targets.first, let c = URLComponents(string: first.1), let ip = c.queryItems?.first(where: { $0.name == "ip" })?.value {
-            lines.append("Adresse gebunden an: \(ip.contains(":") ? "IPv6" : "IPv4")")
-        }
-        // Query-Parameter-Namen (ohne Werte) der ersten Adresse: zeigt z. B. ein fehlendes `pot`.
-        if full, bad != nil, let first = targets.first, let c = URLComponents(string: first.1) {
-            let items = c.queryItems ?? []
-            let c0 = items.first { $0.name == "c" }?.value ?? "-"
-            lines.append("Parameter: c=\(c0) " + items.map(\.name).sorted().joined(separator: ","))
-            // n-Wert (Drosselungs-Parameter, kein Geheimnis): erkennt eine kaputte Entschlüsselung („enhanced_except_…“).
-            if let n = items.first(where: { $0.name == "n" })?.value { lines.append("n=\(n.prefix(40)) (Länge \(n.count))") }
-        }
-        return (lines, bad, chosen)
+        return (lines, nil)
     }
 
     /// `true`, solange die App spielen will (nicht vom Nutzer/Kindermodus pausiert): entscheidet über das Fortsetzen nach Unterbrechungen.
@@ -406,6 +392,8 @@ final class PlayerManager: ObservableObject {
     var isBlocked = false { didSet { if isBlocked { pause() } } }
     func resume() {
         guard !isBlocked else { return }
+        // Nach langer Pause sind die Adressen abgelaufen: gleich neu auflösen, statt in den Fehler zu laufen.
+        if let plan, plan.isExpired(nowMs: Self.nowMs()), onExpired?(positionMs, true) == true { return }
         // Am Ende hilft nur ein Sprung an den Anfang.
         if state == .ended || sleptAtEnd { seek(toMs: 0) }
         wantsPlayback = true; systemPausedAt = nil; player.play()
@@ -431,12 +419,12 @@ final class PlayerManager: ObservableObject {
     func setRate(_ rate: Float) { player.defaultRate = rate; if state == .playing { player.rate = rate } }
 
     func stop() {
-        loadTask?.cancel(); watchdog?.cancel(); alternatives = []; hlsMaxHeight = nil
+        loadTask?.cancel(); watchdog?.cancel(); alternatives = []
         startGeneration += 1 // laufende Fehler-Analyse (`recover`) darf nach dem Stopp keinen Fehler mehr anzeigen
         player.pause()
         player.replaceCurrentItem(with: nil)
         itemObservers.removeAll()
-        wantsPlayback = false; prepared = false; systemPausedAt = nil
+        wantsPlayback = false; prepared = false; systemPausedAt = nil; isBuffering = false; videoAspect = nil
         plan = nil; info = nil; state = .idle; positionMs = 0; durationMs = 0; streamDurationMs = 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         // Andere Apps dürfen wieder laut werden (schlägt fehl, solange noch Ton läuft: dann egal).
@@ -489,12 +477,7 @@ final class PlayerManager: ObservableObject {
 
     private func attach(_ item: AVPlayerItem, startAtMs: Int64, generation: Int) {
         itemObservers.removeAll()
-        if let h = hlsMaxHeight { item.preferredMaximumResolution = CGSize(width: Double(h) * 16 / 9, height: Double(h)) }
-        // Nur Ton über HLS: kleines Bild laden (360p, darunter liefert YouTube nur schwächeren Ton).
-        if audioOnlyRequested {
-            item.preferredMaximumResolution = CGSize(width: 640, height: 360)
-            item.preferredPeakBitRate = 1_000_000
-        }
+        applyLimits(to: item)
         item.publisher(for: \.status).receive(on: DispatchQueue.main).sink { [weak self] status in
             guard let self else { return }
             switch status {
@@ -535,6 +518,11 @@ final class PlayerManager: ObservableObject {
             default: break
             }
         }.store(in: &itemObservers)
+        item.publisher(for: \.presentationSize).receive(on: DispatchQueue.main).sink { [weak self] size in
+            guard size.width > 0, size.height > 0 else { return }
+            let aspect = Double(size.width / size.height)
+            if self?.videoAspect != aspect { self?.videoAspect = aspect }
+        }.store(in: &itemObservers)
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.itemDidEnd() }.store(in: &itemObservers)
         // Abbruch mitten im Strom (Netz weg, Adresse abgelaufen): `item.status` bleibt dann `.readyToPlay`.
@@ -545,6 +533,16 @@ final class PlayerManager: ObservableObject {
                              error: n.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error, generation: generation)
             }.store(in: &itemObservers)
         player.replaceCurrentItem(with: item)
+    }
+
+    /// Grenzen aus Einstellung, Nur-Ton und Sichtbarkeit (wirken bei HLS; Einzelströme haben nur eine Stufe).
+    private func applyLimits(to item: AVPlayerItem? = nil) {
+        guard let item = item ?? player.currentItem else { return }
+        let visible = pictureInPictureOwner != nil || (isSurfaceShown && !isInBackground)
+        let limits = QualityPolicy.limits(maxHeight: plan?.maxHeight, audioOnly: audioOnlyRequested, videoVisible: visible)
+        let edge = limits.maxHeight.map { Double(QualityPolicy.maxEdge(height: $0)) } ?? 0
+        item.preferredMaximumResolution = CGSize(width: edge, height: edge)
+        item.preferredPeakBitRate = limits.peakBitRate
     }
 
     /// Hält fest, womit der Strom seine zu lange Dauer begründet: URL-Parameter (`dur` = Dauer laut YouTube, `clen` = Dateigröße) und Spurdaten des Geräts.
@@ -664,13 +662,4 @@ final class PlayerManager: ObservableObject {
     }
 }
 
-/// Merkt sich, mit welcher Gegenstelle (IPv4/IPv6) die Anfrage tatsächlich verbunden war.
-/// Die Stream-Adresse gilt nur für die IP, von der `/player` kam: Wechselt die Verbindung die IP-Familie, antwortet Google mit 403.
-private final class ConnectionFamily: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private(set) var remote: String?
-    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-        remote = metrics.transactionMetrics.last?.remoteAddress
-    }
-    var label: String { remote.map { $0.contains(":") ? "v6" : "v4" } ?? "?" }
-}
 #endif

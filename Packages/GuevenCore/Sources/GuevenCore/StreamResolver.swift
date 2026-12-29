@@ -93,6 +93,8 @@ public struct ResolverTimings: Sendable {
     /// Mindestzeit für den zweiten Durchlauf mit erzeugtem poToken.
     public var minRetryMs: Int64 = 4_000
     public var minSecondPassMs: Int64 = 2_000
+    /// So lange wartet der Start höchstens auf einen PO-Token, den YouTube noch nicht verlangt hat.
+    public var tokenWaitMs: Int64 = 2_000
     public init() {}
 }
 
@@ -394,11 +396,29 @@ public actor StreamResolver {
         if autoPoToken && poTokenDemand {
             // YouTube hat schon einmal eine Bot-Prüfung verlangt: gleich mit Video-Token.
             return await poTokens.tokens(videoId: videoId, visitorData: visitor, generate: true)
-        } else if autoPoToken && alwaysPoToken {
-            // Wie Android: Video-Token nur bei Bedarf. Der Streaming-Token ist zwischengespeichert, kostet also meist nichts.
-            return await poTokens.streamingTokens(visitorData: visitor)
         }
-        return await poTokens.tokens(videoId: videoId, visitorData: visitor, generate: false)
+        let provider = poTokens, streaming = autoPoToken && alwaysPoToken
+        // Ein hängendes BotGuard darf den Kaltstart nicht aufhalten. Die Erzeugung läuft weiter und füllt den Zwischenspeicher.
+        return await Self.value(withinMs: timings.tokenWaitMs) {
+            // Wie Android: Video-Token nur bei Bedarf. Der Streaming-Token ist zwischengespeichert, kostet also meist nichts.
+            if streaming { return await provider.streamingTokens(visitorData: visitor) }
+            return await provider.tokens(videoId: videoId, visitorData: visitor, generate: false)
+        }
+    }
+
+    /// Ergebnis von `work` oder `nil` nach `withinMs`; `work` wird nicht abgebrochen.
+    private static func value<T: Sendable>(withinMs: Int64, _ work: @escaping @Sendable () async -> T?) async -> T? {
+        let once = OnceFlag()
+        return await withCheckedContinuation { continuation in
+            let timeout = Task {
+                try? await Task.sleep(nanoseconds: UInt64(max(0, withinMs)) * 1_000_000)
+                if !Task.isCancelled, once.take() { continuation.resume(returning: nil) }
+            }
+            Task {
+                let result = await work()
+                if once.take() { timeout.cancel(); continuation.resume(returning: result) }
+            }
+        }
     }
 
     private func remember(_ videoId: String, _ resolved: ResolvedPlayback, token: Int) {
@@ -645,4 +665,10 @@ final class Box<T: Sendable>: @unchecked Sendable {
     private var v: T?
     var value: T? { lock.withLock { v } }
     func setIfEmpty(_ x: T) { lock.withLock { if v == nil { v = x } } }
+}
+
+private final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taken = false
+    func take() -> Bool { lock.lock(); defer { lock.unlock() }; if taken { return false }; taken = true; return true }
 }

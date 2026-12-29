@@ -22,6 +22,20 @@ final class PlaybackSourcePlannerTests: XCTestCase {
         return p
     }
 
+    func testAlternativesAndPlanRespectMaxHeight() throws {
+        let p = playback(adaptive: [v(2, 1080), v(3, 720), v(4, 480), aac(9, 128)], muxed: [v(18, 360)], hls: "https://x/hls")
+        let plan = try PlaybackSourcePlanner.plan(p, maxHeight: 480)
+        XCTAssertEqual(plan.maxHeight, 480)
+        XCTAssertEqual(plan.expiresAtMs, 1)
+        XCTAssertTrue(plan.isExpired(nowMs: 1)); XCTAssertFalse(plan.isExpired(nowMs: 0))
+        XCTAssertEqual(plan.ladder.map(\.label), ["360p"])
+    }
+
+    func testOnlySmallestStepWhenNothingIsBelowTheLimit() {
+        let p = playback(adaptive: [v(2, 1080), v(3, 720), aac(9, 128)])
+        XCTAssertEqual(PlaybackSourcePlanner.alternatives(p, excluding: .hls(url: ""), maxHeight: 360).map(\.label), ["720p"])
+    }
+
     func testVolumeOnlyAttenuatesNeverBoosts() {
         XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: nil, enabled: true), 1)
         XCTAssertEqual(PlaybackSourcePlanner.volume(loudnessDb: 6, enabled: false), 1, "ausgeschaltet")

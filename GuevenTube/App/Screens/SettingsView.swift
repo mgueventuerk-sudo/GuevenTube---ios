@@ -45,6 +45,7 @@ struct SettingsView: View {
                     if model.settings.mobileTheme == "BLACK" { Text("Schwarz (dunkel)").tag("BLACK") }
                 }
                 NavigationLink("Wochenbericht") { WeeklyReportView() }
+                Toggle("Technische Messwerte im Player", isOn: binding(\.statsOverlay))
             }
             Section("SponsorBlock") {
                 Toggle("Aktiv", isOn: binding(\.sponsorBlockEnabled))

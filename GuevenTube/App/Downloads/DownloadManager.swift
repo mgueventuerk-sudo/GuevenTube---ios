@@ -205,7 +205,7 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         guard let t = info(downloadTask) else { return }
         if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            Task { await fail(t.id, "Der Videoserver hat den Download abgelehnt (HTTP \(http.statusCode)). Versuche es später erneut.") }
+            track { await self.fail(t.id, "Der Videoserver hat den Download abgelehnt (HTTP \(http.statusCode)). Versuche es später erneut.") }
             return
         }
         // Die temporäre Datei verschwindet nach diesem Aufruf: sofort in den Zwischenordner verschieben.
@@ -238,7 +238,7 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
                 try fm.moveItem(at: location, to: chunk)
             }
         } catch {
-            Task { await fail(t.id, "Datei nicht speicherbar: \(error.localizedDescription)") }
+            track { await self.fail(t.id, "Datei nicht speicherbar: \(error.localizedDescription)") }
         }
     }
     private enum ChunkError: Error, LocalizedError {
@@ -255,14 +255,31 @@ final class DownloadManager: NSObject, DownloadScheduling, URLSessionDownloadDel
         guard let t = info(task) else { return }
         if let error {
             if (error as? URLError)?.code == .cancelled { return }
-            Task { await fail(t.id, error.localizedDescription) }
+            track { await self.fail(t.id, error.localizedDescription) }
             return
         }
-        Task { _ = await finalizeIfComplete(t.id) }
+        track { _ = await self.finalizeIfComplete(t.id) }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        DispatchQueue.main.async { self.backgroundCompletion?(); self.backgroundCompletion = nil }
+        // Erst melden, wenn Zusammenfügen und Statuswechsel fertig sind, sonst hält iOS die App mittendrin an.
+        DispatchQueue.main.async {
+            guard let handler = self.backgroundCompletion else { return }
+            self.backgroundCompletion = nil
+            var called = false
+            let finish = { if !called { called = true; handler() } }
+            self.pendingWork.notify(queue: .main, execute: finish)
+            // Der Handler darf nie ausbleiben (iOS gibt nur begrenzt Zeit).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25, execute: finish)
+        }
+    }
+
+    private let pendingWork = DispatchGroup()
+
+    private func track(_ work: @escaping @Sendable () async -> Void) {
+        pendingWork.enter()
+        let group = pendingWork
+        Task { await work(); group.leave() }
     }
 
     // MARK: Abschluss

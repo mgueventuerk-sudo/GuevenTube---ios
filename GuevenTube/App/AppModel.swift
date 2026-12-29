@@ -47,6 +47,22 @@ final class AppModel: ObservableObject {
     private var skipPlanner: SponsorSkipPlanner?
     private var lastSavedAtMs: Int64 = 0
     private var task: Task<Void, Never>?
+    private var relatedTask: Task<Void, Never>?
+    private var sponsorTask: Task<Void, Never>?
+    /// Zeitpunkt des letzten `play`: Folgen die Aufrufe dichter (Durchskippen), wird die Auflösung kurz zurückgehalten.
+    private var lastPlayAt = Date.distantPast
+    private var lastExpiryRefresh: (videoId: String, at: Date) = ("", .distantPast)
+    private var surfaceObserver: AnyCancellable?
+    /// Gerade automatisch übersprungenes Segment (für „Zurück“).
+    @Published private(set) var skippedSegment: SponsorSegment?
+    private var skippedTask: Task<Void, Never>?
+    /// Segmente des laufenden Videos (Markierungen in der Zeitleiste).
+    @Published private(set) var sponsorSegments: [SponsorSegment] = []
+    private(set) var sponsorModes: [SponsorCategory: SkipMode] = [:]
+    /// Qualitätswahl für das laufende Video (`nil` = Einstellung).
+    @Published private(set) var qualityOverride: Int?
+    /// Messwerte im Player zeigen (Einstellung; Startargument `-showTimings YES` für die UI-Tests).
+    @Published private(set) var showStats = UserDefaults.standard.bool(forKey: "showTimings")
     /// Folge-Videos einer Playlist; leer, sobald etwas anderes gestartet wird.
     private var queue: [VideoItem] = []
     @Published private(set) var queueRemaining = 0
@@ -77,10 +93,16 @@ final class AppModel: ObservableObject {
         kidsRestriction = env.settings.initial.kidsRestriction
         kidsWatch = Task { [weak self] in
             guard let updates = await self?.env.settings.updates() else { return }
-            for await s in updates { self?.kidsRestriction = s.kidsRestriction }
+            for await s in updates {
+                self?.kidsRestriction = s.kidsRestriction
+                self?.showStats = s.statsOverlay || UserDefaults.standard.bool(forKey: "showTimings")
+            }
         }
         player.onRouteRejected = { [weak self] label, _ in self?.retryWithNextRoute(label) ?? false }
         player.onPosition = { [weak self] ms in self?.handleSkip(ms) }
+        player.onExpired = { [weak self] ms, play in self?.refreshExpired(at: ms, wantsPlayback: play) ?? false }
+        // Nur der große Player zählt als sichtbares Bild; der Mini-Player ist zu klein für volle Auflösung.
+        surfaceObserver = $showPlayer.removeDuplicates().sink { [weak self] shown in self?.player.isSurfaceShown = shown }
         // Tempowahl im System-Player ändert `defaultRate`.
         speedObserver = player.player.publisher(for: \.defaultRate).receive(on: DispatchQueue.main)
             .sink { [weak self] rate in self?.rememberSpeed(rate) }
@@ -110,7 +132,7 @@ final class AppModel: ObservableObject {
         Task { [weak self] in
             guard let self, await env.settings.current().autoplay else { return }
             guard let json = try? await env.innerTube.next(videoId: id) else { return }
-            let related = InnerTubeParser.parseWatchNext(json, videoId: id).related
+            let related = await offMain { InnerTubeParser.parseWatchNext(json, videoId: id) }.related
             let watched = await env.library.progressMap()
             guard let next = related.first(where: { watched[$0.videoId] == nil && !$0.isLive && isAllowedForKids($0) }),
                   self.current?.videoId == id, self.player.state == .ended else { return }
@@ -119,10 +141,10 @@ final class AppModel: ObservableObject {
     }
 
     private func loadRelated(_ id: String) {
-        Task { [weak self] in
+        relatedTask = Task { [weak self] in
             guard let self, let json = try? await env.innerTube.next(videoId: id) else { return }
-            let data = InnerTubeParser.parseWatchNext(json, videoId: id)
-            guard current?.videoId == id else { return }
+            let data = await offMain { InnerTubeParser.parseWatchNext(json, videoId: id) }
+            guard !Task.isCancelled, current?.videoId == id else { return }
             related = data.related
             if !data.chapters.isEmpty { chapters = data.chapters }
         }
@@ -158,7 +180,10 @@ final class AppModel: ObservableObject {
             #endif
             return
         }
-        task?.cancel()
+        task?.cancel(); relatedTask?.cancel(); sponsorTask?.cancel()
+        let isBurst = Date().timeIntervalSince(lastPlayAt) < 0.5
+        lastPlayAt = Date()
+        clearSponsorState()
         if let newContext { context = newContext } else if !keepQueue && !isRouteRetry { context = .video }
         if !isRouteRetry {
             // Beim Wechsel mitten im Video den Fortschritt des bisherigen sichern (sonst nur der Stand bis zu 10 s davor).
@@ -174,14 +199,14 @@ final class AppModel: ObservableObject {
         if !isRouteRetry, current?.videoId != item.videoId { recoveredFor = nil }
         // Anderer Titel oder nichts Spielbares geladen: Player leeren und „lädt“ zeigen (Umschalten Bild↔Ton derselben ID läuft nahtlos weiter).
         if current?.videoId != item.videoId || needsPrepare { player.prepare(startAtMs: startAtMs ?? 0) }
-        if current?.videoId != item.videoId { chapters = [] }
+        if current?.videoId != item.videoId { chapters = []; qualityOverride = nil }
         // Der Download bleibt bei Wiederholung/Umschalten desselben Titels; „Mit Bild“ bei einem Ton-Download streamt wieder.
         let media = local ?? ((keepQueue || isRouteRetry) && current?.videoId == item.videoId ? offline : nil)
         let source = media.flatMap { $0.audio && !audioOnly ? nil : $0 }
         offline = source
         speedKey = nil
         current = item
-        skipPlanner = nil; skipPrompt = nil; captions = []
+        captions = []
         playbackError = nil
         related = []
         if !audioOnly { loadRelated(item.videoId) }
@@ -193,7 +218,7 @@ final class AppModel: ObservableObject {
                 if let source {
                     let resume: Int64
                     if let startAtMs { resume = startAtMs }
-                    else if audioOnly { resume = 0 }
+                    else if context == .music { resume = 0 }
                     else { resume = await env.library.resumePositionMs(item.videoId) }
                     try Task.checkCancellation()
                     player.setRate(settings.defaultPlaybackSpeed)
@@ -206,6 +231,7 @@ final class AppModel: ObservableObject {
                                 audioOnly: audioOnly)
                     return
                 }
+                if isBurst { try await Task.sleep(nanoseconds: 250_000_000) }
                 let t0 = Date()
                 let resolved = try await env.resolver.resolve(item.videoId)
                 let resolveMs = Int(Date().timeIntervalSince(t0) * 1000)
@@ -226,13 +252,13 @@ final class AppModel: ObservableObject {
                     current = video
                 }
                 // Datensparmodus des Geräts: höchstens 480p, außer die Einstellung ist noch strenger.
-                let cap = NetworkMonitor.shared.isConstrained ? min(settings.maxResolution?.height ?? 480, 480) : settings.maxResolution?.height
+                let cap = QualityPolicy.maxHeight(setting: qualityOverride ?? settings.maxResolution?.height, isConstrained: NetworkMonitor.shared.isConstrained)
                 let plan = try PlaybackSourcePlanner.plan(resolved, maxHeight: cap, audioOnly: audioOnly)
-                Task { await self.loadSponsorSegments(item.videoId) }
+                sponsorTask = Task { await self.loadSponsorSegments(item.videoId) }
                 // `await` darf nicht in einem `??`-Autoclosure stehen: darum ausgeschrieben.
                 let resume: Int64
                 if let startAtMs { resume = startAtMs }
-                else if audioOnly { resume = 0 }
+                else if context == .music { resume = 0 }
                 else { resume = await env.library.resumePositionMs(item.videoId) }
                 // Ein neueres play() darf nicht von diesem veralteten Aufruf überschrieben werden.
                 try Task.checkCancellation()
@@ -309,6 +335,35 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Qualität für dieses Video wählen: an derselben Stelle mit neuer Obergrenze starten (Auflösung kommt aus dem Zwischenspeicher).
+    func setQuality(_ height: Int?) {
+        guard let item = current, !item.isLive, offline == nil, height != qualityOverride else { return }
+        qualityOverride = height
+        let position = player.positionMs, auto = autoplayAllowed
+        player.keepPause()
+        play(item, audioOnly: lastAudioOnly, showPlayer: showPlayer, keepQueue: true, startAtMs: position)
+        autoplayAllowed = auto
+    }
+
+    /// Abgelaufene Stream-Adressen: neu auflösen und an derselben Stelle weiter, ohne den Weg zu sperren.
+    /// Höchstens einmal je Minute und Video, damit eine falsche Ablaufzeit keine Schleife erzeugt.
+    private func refreshExpired(at positionMs: Int64, wantsPlayback: Bool) -> Bool {
+        guard let item = current, offline == nil,
+              lastExpiryRefresh.videoId != item.videoId || Date().timeIntervalSince(lastExpiryRefresh.at) > 60 else { return false }
+        lastExpiryRefresh = (item.videoId, Date())
+        let audioOnly = lastAudioOnly, show = showPlayer, auto = autoplayAllowed
+        let position = player.plan?.isLive == true ? 0 : positionMs
+        player.suspendForRefresh(wantsPlayback: wantsPlayback)
+        Task { [weak self] in
+            guard let self else { return }
+            await env.resolver.invalidate(item.videoId)
+            guard current?.videoId == item.videoId else { return }
+            play(item, audioOnly: audioOnly, showPlayer: show, keepQueue: true, startAtMs: position > 0 ? position : nil)
+            autoplayAllowed = auto
+        }
+        return true
+    }
+
     /// Video ↔ „Nur Ton“ umschalten, an derselben Stelle; Warteschlange und Autoplay bleiben erhalten.
     func setAudioOnly(_ on: Bool) {
         guard let item = current, !item.isLive, on != lastAudioOnly else { return }
@@ -365,14 +420,16 @@ final class AppModel: ObservableObject {
         // Musik/„Nur Ton“: nur Nicht-Musik-Teile, andere Kategorien haben dort keinen Überspringen-Knopf.
         let categories = Set(SponsorCategory.allCases.filter { settings.skipMode($0) != .disabled && (!lastAudioOnly || $0 == .music_offtopic) })
         guard let segments = try? await env.sponsorBlock.segments(videoId, categories: categories), !segments.isEmpty,
-              current?.videoId == videoId else { return }
+              !Task.isCancelled, current?.videoId == videoId else { return }
+        sponsorModes = Dictionary(uniqueKeysWithValues: SponsorCategory.allCases.map { ($0, settings.skipMode($0)) })
+        sponsorSegments = segments
         skipPlanner = SponsorSkipPlanner(segments: segments, enabled: true, mode: { settings.skipMode($0) })
     }
 
     /// Fortschritt höchstens alle 10 s sichern (Datei wird je Speichern geschrieben).
     private func saveProgress(_ ms: Int64, force: Bool = false) {
-        // Musik (nur Ton) gehört nicht in „Weiterschauen“: Sie startet ohnehin immer bei 0.
-        guard let item = current, !lastAudioOnly, !(player.plan?.isLive ?? false), player.durationMs > 0 else { return }
+        // Musik gehört nicht in „Weiterschauen“: Sie startet ohnehin immer bei 0. „Nur Ton“ bei Videos zählt mit.
+        guard let item = current, context != .music, !(player.plan?.isLive ?? false), player.durationMs > 0 else { return }
         guard force || abs(ms - lastSavedAtMs) >= 10_000 else { return }
         lastSavedAtMs = ms
         let duration = player.durationMs
@@ -402,7 +459,7 @@ final class AppModel: ObservableObject {
         skipPlanner = planner
         switch action {
         case .none: break
-        case .seek(let to, _): player.seek(toMs: to)
+        case .seek(let to, let segment): player.seek(toMs: to); offerUndo(segment)
         case .showPrompt(let s): skipPrompt = s
         case .hidePrompt: skipPrompt = nil
         }
@@ -414,5 +471,56 @@ final class AppModel: ObservableObject {
         player.seek(toMs: target)
     }
 
-    func closePlayer() { queue = []; queueRemaining = 0; saveProgress(player.positionMs, force: true); task?.cancel(); skipPlanner = nil; skipPrompt = nil; player.stop(); current = nil; context = .video; showPlayer = false }
+    private func offerUndo(_ segment: SponsorSegment) {
+        skippedSegment = segment
+        skippedTask?.cancel()
+        skippedTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.skippedSegment = nil
+        }
+    }
+
+    /// „Zurück“ nach einem automatischen Sprung: Der Planer wertet das als Nutzersprung und überspringt nicht erneut.
+    func undoSkip() {
+        guard let segment = skippedSegment else { return }
+        skippedSegment = nil
+        player.seek(toMs: segment.startMs)
+    }
+
+    private func clearSponsorState() {
+        skippedTask?.cancel()
+        skipPlanner = nil; skipPrompt = nil; skippedSegment = nil; sponsorSegments = []
+    }
+
+    /// Schließen über den Mini-Player (Wischen oder X): mit „Rückgängig“, damit ein Versehen nichts kostet.
+    func closeFromMiniPlayer() {
+        guard let item = current else { return closePlayer() }
+        #if os(iOS)
+        let position = player.positionMs, context = self.context, audioOnly = lastAudioOnly, rest = queue, local = offline
+        #endif
+        closePlayer()
+        #if os(iOS)
+        NoticeCenter.shared.show("Wiedergabe beendet", action: .init(title: "Rückgängig") { [weak self] in
+            guard let self, current == nil else { return }
+            play(item, audioOnly: audioOnly, showPlayer: false, startAtMs: position > 0 && !item.isLive ? position : nil,
+                 context: context, local: local)
+            guard !rest.isEmpty else { return }
+            queue = rest; queueRemaining = rest.count; autoplayAllowed = false
+        })
+        #endif
+    }
+
+    func closePlayer() {
+        queue = []; queueRemaining = 0
+        saveProgress(player.positionMs, force: true)
+        task?.cancel(); relatedTask?.cancel(); sponsorTask?.cancel()
+        clearSponsorState()
+        player.stop(); current = nil; context = .video; showPlayer = false
+    }
+}
+
+/// Parser laufen abseits des Hauptthreads, damit das Scrollen beim Nachladen nicht stockt.
+func offMain<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+    await Task.detached(priority: .userInitiated, operation: work).value
 }

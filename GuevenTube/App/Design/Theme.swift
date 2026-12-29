@@ -5,6 +5,8 @@ import UIKit
 /// Alle Bildschirme beziehen ihre Farben von hier, damit die App überall gleich aussieht.
 enum GT {
     static let accent = Color(light: 0xCC0029, dark: 0xFF0033)
+    /// Fläche hinter weißem Text: in beiden Darstellungen dunkel genug (Kontrast über 4,5:1).
+    static let accentFill = Color(light: 0xCC0029, dark: 0xCC0029)
     static let background = Color(light: 0xFFFFFF, dark: 0x0F0F0F)
     /// Chips, Karten, Platzhalter (surfaceContainerHigh der Android-App).
     static let surface = Color(light: 0xF2F2F2, dark: 0x272727)

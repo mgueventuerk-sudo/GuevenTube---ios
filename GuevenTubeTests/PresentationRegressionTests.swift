@@ -34,6 +34,17 @@ final class PresentationRegressionTests: XCTestCase {
         app.closePlayer()
     }
 
+    /// Folgt nach einem unspielbaren Titel nichts, steht der Grund als Hinweis da.
+    func testUnplayableLastSongShowsNotice() throws {
+        let (app, music) = make()
+        NoticeCenter.shared.dismiss()
+        music.play([song("aaaaaaaaaaa")])
+        app.onUnplayable?(try XCTUnwrap(app.current))
+        XCTAssertEqual(NoticeCenter.shared.text, "Der Titel lässt sich nicht abspielen.")
+        NoticeCenter.shared.dismiss()
+        app.closePlayer()
+    }
+
     func testCurrentFollowsQueueSynchronously() {
         let (app, music) = make()
         music.play([song("aaaaaaaaaaa"), song("bbbbbbbbbbb")])

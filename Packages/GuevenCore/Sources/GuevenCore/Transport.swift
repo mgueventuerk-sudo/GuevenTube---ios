@@ -42,6 +42,8 @@ public struct URLSessionTransport: HTTPTransport {
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
         c.urlCache = nil
         c.timeoutIntervalForRequest = 30
+        // Ohne Obergrenze liefe eine tröpfelnde Antwort bis zu 7 Tage.
+        c.timeoutIntervalForResource = 60
         return URLSession(configuration: c)
     }()
 

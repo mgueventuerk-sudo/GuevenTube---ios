@@ -28,6 +28,8 @@ public struct SponsorSkipPlanner: Sendable {
     private var promptHideAtMs: Int64?
     /// Segment, dessen Knopf schon ausgeblendet wurde, solange die Position darin bleibt.
     private var dismissed: String?
+    /// Segment, in das der Nutzer selbst gesprungen ist: kein automatisches Überspringen, bis er es verlässt.
+    private var userEntered: String?
 
     public init(segments: [SponsorSegment], enabled: Bool, mode: @escaping @Sendable (SponsorCategory) -> SkipMode) {
         self.segments = segments.sorted { $0.startMs < $1.startMs }
@@ -51,13 +53,14 @@ public struct SponsorSkipPlanner: Sendable {
         let last = lastPositionMs
         let userSeek = last.map { positionMs < $0 || positionMs - $0 > Self.seekJumpMs } ?? false
         guard let seg = segments.first(where: { positionMs >= $0.startMs && positionMs < $0.endMs - Self.toleranceMs }) else {
-            dismissed = nil
+            dismissed = nil; userEntered = nil
             return hide()
         }
         if dismissed == seg.uuid { return hide() }
         switch mode(seg.category) {
         case .autoSkip:
-            if !userSeek { prompt = nil; promptHideAtMs = nil; dismissed = seg.uuid; seekTarget = seg.endMs; return .seek(toMs: seg.endMs, segment: seg) }
+            if userSeek { userEntered = seg.uuid }
+            if userEntered != seg.uuid { prompt = nil; promptHideAtMs = nil; dismissed = seg.uuid; seekTarget = seg.endMs; return .seek(toMs: seg.endMs, segment: seg) }
             return showOrKeep(seg, positionMs)
         case .manualSkip:
             return showOrKeep(seg, positionMs)

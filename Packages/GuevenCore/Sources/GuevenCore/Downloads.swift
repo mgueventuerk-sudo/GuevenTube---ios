@@ -104,6 +104,11 @@ public actor DownloadStore {
     /// Datei vorhanden, aber gerade nicht lesbar (z. B. Dateischutz): dann wird nichts gespeichert.
     private var readOnly = false
     private var listeners: [UUID: AsyncStream<Void>.Continuation] = [:]
+    /// Reiner Fortschritt wird höchstens so oft geschrieben; Statuswechsel sofort.
+    private static let progressWriteIntervalMs: Int64 = 5_000
+    private var lastWriteMs: Int64 = 0
+    /// Anzahl der Dateischreibvorgänge (für Tests).
+    private(set) var writeCount = 0
 
     public init(file: URL? = nil) {
         self.file = file
@@ -120,8 +125,9 @@ public actor DownloadStore {
         return AsyncStream { c in listeners[id] = c; c.onTermination = { [weak self] _ in Task { await self?.drop(id) } } }
     }
     private func drop(_ id: UUID) { listeners[id] = nil }
-    private func commit() {
-        if let file, !readOnly {
+    private func commit(persist: Bool = true) {
+        if persist, let file, !readOnly {
+            writeCount += 1
             do {
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 if keepCorruptFile {
@@ -157,7 +163,13 @@ public actor DownloadStore {
     }
     public func setStatus(_ id: Int64, _ status: DownloadStatus, now: Int64) { mutate(id) { $0.status = status; $0.updatedAt = now } }
     public func setProgress(_ id: Int64, percent: Int, downloadedBytes: Int64, totalBytes: Int64?, bytesPerSecond: Int64, stage: String, now: Int64) {
-        mutate(id) { $0.progressPercent = percent; $0.downloadedBytes = downloadedBytes; $0.totalBytes = totalBytes; $0.bytesPerSecond = bytesPerSecond; $0.stage = stage; $0.updatedAt = now }
+        guard let i = data.rows.firstIndex(where: { $0.id == id }) else { return }
+        let stageChanged = data.rows[i].stage != stage
+        data.rows[i].progressPercent = percent; data.rows[i].downloadedBytes = downloadedBytes; data.rows[i].totalBytes = totalBytes
+        data.rows[i].bytesPerSecond = bytesPerSecond; data.rows[i].stage = stage; data.rows[i].updatedAt = now
+        let due = stageChanged || abs(now - lastWriteMs) >= Self.progressWriteIntervalMs
+        if due { lastWriteMs = now }
+        commit(persist: due)
     }
     public func setDone(_ id: Int64, location: String, bytes: Int64, now: Int64) {
         mutate(id) { $0.status = .done; $0.progressPercent = 100; $0.fileLocation = location; $0.fileSizeBytes = bytes; $0.updatedAt = now }

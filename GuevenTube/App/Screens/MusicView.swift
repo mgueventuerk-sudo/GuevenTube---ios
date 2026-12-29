@@ -16,17 +16,7 @@ struct MusicView: View {
                 }
                 if !music.searchQuery.isEmpty { filterChips }
                 if let e = music.error { Text(e).foregroundStyle(music.sections.isEmpty ? Color.secondary : Color.red) }
-                ForEach(Array(music.sections.enumerated()), id: \.offset) { index, section in
-                    Section(section.title) {
-                        let songs = section.items.compactMap { item -> MusicSong? in if case .song(let s) = item { return s }; return nil }
-                        ForEach(Array(section.items.enumerated()), id: \.offset) { i, item in
-                            row(item, songs: songs)
-                                .onAppear {
-                                    if index == music.sections.count - 1, i >= section.items.count - 3 { Task { await music.loadMore() } }
-                                }
-                        }
-                    }
-                }
+                ForEach(music.sections.keyed(by: \.listKey)) { sectionView($0) }
                 if music.loadingMore { ProgressView().frame(maxWidth: .infinity) }
             }
             .gtList()
@@ -47,6 +37,20 @@ struct MusicView: View {
         }
     }
 
+    /// Eigene Funktion, damit der Type-Checker die Liste in vertretbarer Zeit prüft.
+    private func sectionView(_ keyed: Keyed<MusicSection>) -> some View {
+        let index = keyed.offset, section = keyed.element
+        let songs = section.items.compactMap { item -> MusicSong? in if case .song(let s) = item { return s }; return nil }
+        return Section(section.title) {
+            ForEach(section.items.keyed(by: \.key)) { entry in
+                row(entry.element, songs: songs)
+                    .onAppear {
+                        if index == music.sections.count - 1, entry.offset >= section.items.count - 3 { Task { await music.loadMore() } }
+                    }
+            }
+        }
+    }
+
     @ViewBuilder private func downloadButton(_ s: MusicSong) -> some View {
         if !gate.active { Button { downloads.enqueue(songs: [s]) } label: { Label("Herunterladen", systemImage: "arrow.down.circle") }.tint(.blue) }
     }
@@ -63,7 +67,7 @@ struct MusicView: View {
                 ForEach(MusicModel.SearchFilter.allCases) { f in
                     Button { Task { await music.setFilter(f) } } label: {
                         Text(f.title).font(.subheadline.weight(.semibold)).padding(.horizontal, 14).frame(minHeight: 34)
-                            .background(music.filter == f ? GT.accent : GT.surface, in: Capsule())
+                            .background(music.filter == f ? GT.accentFill : GT.surface, in: Capsule())
                             .foregroundStyle(music.filter == f ? Color.white : Color.primary)
                     }.buttonStyle(.plain).accessibilityAddTraits(music.filter == f ? .isSelected : [])
                 }
@@ -195,25 +199,33 @@ struct MiniPlayer: View {
 private struct VideoMiniBar: View {
     let video: VideoItem
     @ObservedObject var player: PlayerManager
+    @ObservedObject private var clock: PlaybackClock
     @EnvironmentObject var app: AppModel
     let style: MiniPlayerStyle
 
     init(video: VideoItem, player: PlayerManager, style: MiniPlayerStyle) {
-        self.video = video; self._player = ObservedObject(wrappedValue: player); self.style = style
+        self.video = video; self._player = ObservedObject(wrappedValue: player); self._clock = ObservedObject(wrappedValue: player.clock); self.style = style
     }
 
     var body: some View {
         VStack(spacing: 0) {
             if style == .floating {
-                ProgressView(value: min(1, Double(player.positionMs) / Double(max(1, player.durationMs))))
+                ProgressView(value: min(1, Double(clock.positionMs) / Double(max(1, clock.durationMs))))
                     .tint(GT.accent).scaleEffect(x: 1, y: 0.5)
             }
             HStack(spacing: 4) {
                 Button { app.showPlayer = true } label: {
                     HStack(spacing: 10) {
                         if style != .inline {
-                            AsyncImage(url: URL(string: video.thumbnailUrl)) { $0.resizable().scaledToFill() } placeholder: { GT.surface }
-                                .frame(width: 64, height: 36).clipShape(RoundedRectangle(cornerRadius: 6))
+                            Group {
+                                if app.lastAudioOnly {
+                                    AsyncImage(url: URL(string: video.thumbnailUrl)) { $0.resizable().scaledToFill() } placeholder: { GT.surface }
+                                } else {
+                                    // Laufendes Bild: dieselbe Fläche wie im großen Player, Bild-in-Bild bleibt möglich.
+                                    VideoSurfaceView(manager: player, active: !app.showPlayer)
+                                }
+                            }
+                            .frame(width: 64, height: 36).clipShape(RoundedRectangle(cornerRadius: 6))
                         }
                         VStack(alignment: .leading) {
                             Text(video.title).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -225,7 +237,7 @@ private struct VideoMiniBar: View {
                 Button { player.toggle() } label: { PlayPauseIcon(state: player.state).font(.title2).frame(width: 44, height: 44) }
                     .accessibilityLabel(player.state == .playing ? "Pause" : "Abspielen")
                 if style != .inline {
-                    Button { app.closePlayer() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
+                    Button { app.closeFromMiniPlayer() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
                         .accessibilityLabel("Wiedergabe beenden")
                 }
             }
@@ -233,26 +245,27 @@ private struct VideoMiniBar: View {
         }
         .tint(GT.accent)
         .miniChrome(style)
-        .swipeToClose { app.closePlayer() }
+        .swipeToClose { app.closeFromMiniPlayer() }
     }
 }
 
 private struct MiniPlayerBar: View {
     let song: MusicSong
     @ObservedObject var player: PlayerManager
+    @ObservedObject private var clock: PlaybackClock
     @EnvironmentObject var music: MusicModel
     @EnvironmentObject var app: AppModel
     let style: MiniPlayerStyle
     let onOpen: () -> Void
 
     init(song: MusicSong, player: PlayerManager, style: MiniPlayerStyle, onOpen: @escaping () -> Void) {
-        self.song = song; self._player = ObservedObject(wrappedValue: player); self.style = style; self.onOpen = onOpen
+        self.song = song; self._player = ObservedObject(wrappedValue: player); self._clock = ObservedObject(wrappedValue: player.clock); self.style = style; self.onOpen = onOpen
     }
 
     var body: some View {
         VStack(spacing: 0) {
             if style == .floating {
-                ProgressView(value: min(1, Double(player.positionMs) / Double(max(1, player.durationMs))))
+                ProgressView(value: min(1, Double(clock.positionMs) / Double(max(1, clock.durationMs))))
                     .tint(GT.accent).scaleEffect(x: 1, y: 0.5)
             }
             HStack(spacing: 4) {
@@ -280,7 +293,7 @@ private struct MiniPlayerBar: View {
         }
         .tint(GT.accent)
         .miniChrome(style)
-        .swipeToClose { app.closePlayer() }
+        .swipeToClose { app.closeFromMiniPlayer() }
     }
 
     private func control(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
@@ -406,27 +419,29 @@ struct NowPlayingView: View {
     }
 
     static func time(_ ms: Double) -> String {
-        let s = max(0, Int(ms / 1000))
-        return String(format: "%d:%02d", s / 60, s % 60)
+        VideoRow.format(Int64(max(0, ms / 1000)))
     }
 }
 
 /// Fortschrittsleiste als eigenes Blatt: nur sie zeichnet sich bei jedem Positions-Tick neu.
 private struct NowPlayingProgress: View {
     @ObservedObject var player: PlayerManager
+    @ObservedObject private var clock: PlaybackClock
+    @EnvironmentObject private var app: AppModel
     @State private var scrubbing: Double?
+    init(player: PlayerManager) { self.player = player; clock = player.clock }
     var body: some View {
-        let total = Double(max(1, player.durationMs))
+        let total = Double(max(1, clock.durationMs))
         VStack(spacing: 2) {
-            Slider(value: Binding(get: { scrubbing ?? Double(player.positionMs) }, set: { scrubbing = $0 }), in: 0...total) { editing in
+            Slider(value: Binding(get: { scrubbing ?? Double(clock.positionMs) }, set: { scrubbing = $0 }), in: 0...total) { editing in
                 if !editing, let s = scrubbing { player.seek(toMs: Int64(s)); scrubbing = nil }
-            }.disabled(player.durationMs <= 0).accessibilityLabel("Position")
+            }.disabled(clock.durationMs <= 0).accessibilityLabel("Position")
             HStack {
-                Text(NowPlayingView.time(scrubbing ?? Double(player.positionMs)))
+                Text(NowPlayingView.time(scrubbing ?? Double(clock.positionMs)))
                 Spacer()
-                Text(NowPlayingView.time(Double(player.durationMs)))
+                Text(NowPlayingView.time(Double(clock.durationMs)))
             }.font(.caption.monospacedDigit()).foregroundStyle(GT.secondaryText)
-            if let d = player.durationDiag { Text(d).font(.caption2).foregroundStyle(GT.secondaryText).multilineTextAlignment(.center) }
+            if app.showStats, let d = player.durationDiag { Text(d).font(.caption2).foregroundStyle(GT.secondaryText).multilineTextAlignment(.center) }
         }
     }
 }
@@ -472,7 +487,8 @@ struct QueueView: View {
                     if music.queue.upcoming.isEmpty {
                         Text("Nichts in der Warteschlange.").foregroundStyle(GT.secondaryText)
                     }
-                    ForEach(Array(music.queue.upcoming.enumerated()), id: \.element.videoId) { i, s in
+                    ForEach(music.queue.upcoming.keyed(by: \.videoId)) { entry in
+                        let i = entry.offset, s = entry.element
                         Button { music.jumpToQueue(i) } label: { row(s) }.buttonStyle(.plain)
                             .swipeActions { Button("Entfernen", role: .destructive) { music.removeFromQueue(at: i) } }
                     }
@@ -534,7 +550,8 @@ struct MusicDetailView: View {
                 }
                 if !d.tracks.isEmpty {
                     Section("Titel") {
-                        ForEach(Array(d.tracks.enumerated()), id: \.offset) { i, t in
+                        ForEach(d.tracks.keyed(by: \.videoId)) { entry in
+                            let i = entry.offset, t = entry.element
                             Button { music.play(d.tracks, index: i) } label: {
                                 HStack {
                                     VStack(alignment: .leading) {
@@ -561,9 +578,11 @@ struct MusicDetailView: View {
                         }
                     }
                 }
-                ForEach(Array(d.sections.enumerated()), id: \.offset) { _, section in
+                ForEach(d.sections.keyed(by: \.listKey)) { row in
+                    let section = row.element
                     Section(section.title) {
-                        ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
+                        ForEach(section.items.keyed(by: \.key)) { entry in
+                            let item = entry.element
                             switch item {
                             case .collection(let c):
                                 NavigationLink(value: c) { Text(c.title).lineLimit(1) }

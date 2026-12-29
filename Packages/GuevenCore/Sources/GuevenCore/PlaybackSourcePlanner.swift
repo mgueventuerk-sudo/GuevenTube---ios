@@ -41,6 +41,12 @@ public struct PlaybackPlan: Equatable, Sendable {
     public var ladder: [PlaybackAlternative] = []
     /// `loudnessDb` aus den YouTube-Metadaten (positiv = lauter als die Referenz), für die Lautstärke-Angleichung.
     public var loudnessDb: Double? = nil
+    /// Obergrenze der Bildhöhe, gilt auch für HLS und Notwege (`nil` = unbegrenzt).
+    public var maxHeight: Int? = nil
+    /// Ab wann die Stream-Adressen ungültig sind (`nil` = lokale Datei).
+    public var expiresAtMs: Int64? = nil
+
+    public func isExpired(nowMs: Int64) -> Bool { expiresAtMs.map { nowMs >= $0 } ?? false }
 }
 
 public struct PlaybackPlanError: Error, Equatable, Sendable { public let message: String; public init(_ m: String) { message = m } }
@@ -52,7 +58,7 @@ public enum PlaybackSourcePlanner {
     ///   - audioOnly: nur Ton abspielen.
     public static func plan(_ playback: ResolvedPlayback, maxHeight: Int? = nil, audioOnly: Bool = false) throws -> PlaybackPlan {
         var p = try basePlan(playback, maxHeight: maxHeight, audioOnly: audioOnly)
-        if !audioOnly && !p.isLive { p.ladder = alternatives(playback, excluding: p.source) }
+        if !audioOnly && !p.isLive { p.ladder = alternatives(playback, excluding: p.source, maxHeight: maxHeight) }
         return p
     }
 
@@ -63,7 +69,8 @@ public enum PlaybackSourcePlanner {
     }
 
     /// Alle weiteren Stufen (je Höhe eine, höchste zuerst, höchstens 6): getrennt mit AAC-Ton oder muxed H.264.
-    static func alternatives(_ playback: ResolvedPlayback, excluding primary: PlaybackSource) -> [PlaybackAlternative] {
+    /// Stufen über `maxHeight` entfallen; liegt keine darunter, bleibt nur die kleinste.
+    static func alternatives(_ playback: ResolvedPlayback, excluding primary: PlaybackSource, maxHeight: Int? = nil) -> [PlaybackAlternative] {
         let adaptive = playback.adaptiveFormats.filter { hasUrl($0) }
         let muxed = playback.muxedFormats.filter { hasUrl($0) && $0.containerMimeType == "video/mp4" && $0.codecs.contains("avc1") }
         let aac = originalAac(adaptive).max(by: { rate($0) < rate($1) })
@@ -79,7 +86,9 @@ public enum PlaybackSourcePlanner {
             guard let url = m.url else { continue }
             byHeight[m.height ?? 0] = PlaybackAlternative(source: .progressive(url: url, height: m.height), label: label(m))
         }
-        return byHeight.keys.sorted(by: >).compactMap { byHeight[$0] }.filter { $0.source != primary }.prefix(6).map { $0 }
+        var heights = byHeight.keys.filter { $0 <= maxHeight ?? Int.max }
+        if heights.isEmpty { heights = byHeight.keys.min().map { [$0] } ?? [] }
+        return heights.sorted(by: >).compactMap { byHeight[$0] }.filter { $0.source != primary }.prefix(6).map { $0 }
     }
 
     static func basePlan(_ playback: ResolvedPlayback, maxHeight: Int? = nil, audioOnly: Bool = false) throws -> PlaybackPlan {
@@ -90,6 +99,8 @@ public enum PlaybackSourcePlanner {
             var plan = PlaybackPlan(source: source, qualityLabel: label, userAgent: playback.userAgent, throttled: playback.throttlingUnsolved, isLive: live)
             plan.clientLabel = playback.clientLabel
             plan.loudnessDb = data.loudnessDb
+            plan.maxHeight = maxHeight
+            plan.expiresAtMs = playback.expiresAtMs
             if case .hls = source {} else if !hls.isEmpty { plan.hlsFallbackUrl = hls }
             return plan
         }
