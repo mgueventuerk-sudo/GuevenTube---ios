@@ -54,7 +54,7 @@ final class GuevenTubeUITests: XCTestCase {
     }
 
     func testVideoPlaybackStartsWithoutError() {
-        let app = launch(["-tab", "0", "-appMode", "video", "-screenshotPlay", "dQw4w9WgXcQ"])
+        let app = launch(["-tab", "0", "-appMode", "video", "-screenshotPlay", "dQw4w9WgXcQ", "-showTimings", "YES"])
         // „Auflösung X ms · Start Y ms“ erscheint erst, wenn das Video wirklich läuft (readyToPlay).
         let started = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Start ' AND label CONTAINS ' ms'")).firstMatch
         let failed = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'gerade nicht laden' OR label CONTAINS 'Zeitüberschreitung'")).firstMatch

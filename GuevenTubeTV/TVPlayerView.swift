@@ -112,14 +112,16 @@ struct TVPlayerView: View {
 
 /// Untertitel über dem Video.
 private struct TVSubtitleOverlay: View {
-    @ObservedObject var player: PlayerManager
+    @ObservedObject private var clock: PlaybackClock
     let track: CaptionTrack?
     @State private var lines: [TranscriptLine] = []
+
+    init(player: PlayerManager, track: CaptionTrack?) { clock = player.clock; self.track = track }
 
     var body: some View {
         VStack {
             Spacer()
-            if let text = Transcript.cue(lines, at: player.positionMs) {
+            if let text = Transcript.cue(lines, at: clock.positionMs) {
                 Text(text).font(.title3).foregroundStyle(.white).multilineTextAlignment(.center)
                     .padding(.horizontal, 20).padding(.vertical, 8)
                     .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
@@ -295,11 +297,13 @@ private struct TVLyricBlocks: View {
 /// Fortschritt als eigenes Blatt: nur diese Zeile zeichnet sich 4-mal pro Sekunde neu.
 private struct TVNowProgress: View {
     @ObservedObject var player: PlayerManager
+    @ObservedObject private var clock: PlaybackClock
+    init(player: PlayerManager) { self.player = player; clock = player.clock }
     var body: some View {
         VStack(spacing: 6) {
-            ProgressView(value: Double(player.positionMs), total: Double(max(1, player.durationMs))).tint(GT.accent)
+            ProgressView(value: Double(clock.positionMs), total: Double(max(1, clock.durationMs))).tint(GT.accent)
             HStack {
-                Text(TVNowPlayingView.clock(player.positionMs)); Spacer(); Text(TVNowPlayingView.clock(player.durationMs))
+                Text(TVNowPlayingView.clock(clock.positionMs)); Spacer(); Text(TVNowPlayingView.clock(clock.durationMs))
             }.font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
             if let d = player.durationDiag { Text(d).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center) }
         }.frame(width: 560)

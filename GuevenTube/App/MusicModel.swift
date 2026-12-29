@@ -95,7 +95,7 @@ final class MusicModel: ObservableObject {
             if state == .ended { self?.trackEnded() }
         }
         // Nur der nächste Titel, ca. 20 s vor Ende: URL vorab auflösen (kein Puffern, kein ganzes Playlist-Vorabladen).
-        positionObserver = app.player.$positionMs.receive(on: DispatchQueue.main).sink { [weak self] ms in
+        positionObserver = app.player.clock.$positionMs.receive(on: DispatchQueue.main).sink { [weak self] ms in
             // Strom viel länger als der Titel laut YouTube Music (z. B. 10:43 statt 5:22): beim Titelende weiter, nicht erst am Stromende.
             // Nur während der Wiedergabe: das letzte Zeit-Signal beim Titelwechsel (Pause) gehört noch zum alten Strom.
             if let self, self.app.player.state == .playing, let cur = self.queue.current, self.app.isMusicPlayback(of: cur.videoId),
@@ -201,7 +201,8 @@ final class MusicModel: ObservableObject {
         let gen = generation
         loadingMore = true; defer { if gen == generation { loadingMore = false } }
         do {
-            let page = MusicParser.parseSections(try await musicCall(continuationEndpoint, [("continuation", .string(token))]))
+            let json = try await musicCall(continuationEndpoint, [("continuation", .string(token))])
+            let page = await offMain { MusicParser.parseSections(json) }
             guard gen == generation else { return }
             var merged = sections
             var known = Set(merged.flatMap { $0.items.map(\.key) })
@@ -234,7 +235,8 @@ final class MusicModel: ObservableObject {
         loadingMore = false // ein verworfenes Nachladen darf den Spinner nicht dauerhaft stehen lassen
         loading = true; defer { if gen == generation { loading = false } }
         do {
-            let page = MusicParser.parseSections(try await call())
+            let json = try await call()
+            let page = await offMain { MusicParser.parseSections(json) }
             guard gen == generation else { return }
             sections = page.sections; continuation = page.continuation
             error = sections.isEmpty ? "Keine Ergebnisse." : nil

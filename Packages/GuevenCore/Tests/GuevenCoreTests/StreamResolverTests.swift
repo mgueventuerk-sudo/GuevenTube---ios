@@ -125,6 +125,22 @@ final class StreamResolverTests: XCTestCase {
         XCTAssertEqual(s.store.value, "visionOS", "Erfolg wird als bevorzugter Weg gemerkt")
     }
 
+    func testHangingPoTokenDoesNotBlockTheStart() async throws {
+        struct Hanging: PoTokenProviding {
+            func tokens(videoId: String, visitorData: String?, generate: Bool) async -> PoTokens? {
+                try? await Task.sleep(nanoseconds: 3_000_000_000); return nil
+            }
+        }
+        var timings = ResolverTimings(); timings.tokenWaitMs = 100; timings.totalTimeoutMs = 5_000
+        let direct = self.direct
+        let endpoint = FakeEndpoint { _, _, _, _ in self.playable(formats: direct) }
+        let resolver = StreamResolver(endpoint: endpoint, registry: FakeRegistry(), solver: FakeSolver(), scripts: FakeScripts(), poTokens: Hanging(),
+                                      health: RouteHealth(store: MemStore()) { 1_000_000 }, timings: timings, nowMs: { 1_000_000 })
+        let start = Date()
+        _ = try await resolver.resolve("vid12345678")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+    }
+
     func testCacheAndExpiry() async throws {
         let direct = self.direct
         let s = make({ _, _, _, _ in self.playable(formats: direct, expires: 3600) })

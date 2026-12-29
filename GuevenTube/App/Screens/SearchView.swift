@@ -51,9 +51,11 @@ struct SearchView: View {
                     }
                 }
                 if scope != .music {
-                    ForEach(shownResults, id: \.key) { r in
+                    let shown = shownResults
+                    let lastKey = shown.last?.key
+                    ForEach(shown, id: \.key) { r in
                         resultRow(r)
-                            .onAppear { if r.key == shownResults.last?.key { Task { await more() } } }
+                            .onAppear { if r.key == lastKey { Task { await more() } } }
                     }
                 }
                 // Rückfall, falls mehrere Seiten nacheinander nichts Neues brachten (dann gibt es keine neue letzte Zeile).

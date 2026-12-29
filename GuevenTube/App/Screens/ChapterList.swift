@@ -31,7 +31,7 @@ struct ChapterList: View {
             Text(current.flatMap { chapters.indices.contains($0) ? "Kapitel: \(chapters[$0].title)" : nil } ?? "Kapitel")
                 .font(.subheadline.weight(.semibold)).lineLimit(1)
         }
-        .onReceive(player.$positionMs.map { ms in chapters.lastIndex { $0.startMs <= ms } }.removeDuplicates()) { current = $0 }
+        .onReceive(player.clock.$positionMs.map { ms in chapters.lastIndex { $0.startMs <= ms } }.removeDuplicates()) { current = $0 }
     }
 
     private static func time(_ ms: Int64) -> String {

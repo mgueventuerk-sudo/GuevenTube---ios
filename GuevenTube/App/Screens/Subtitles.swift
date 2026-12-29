@@ -48,7 +48,7 @@ struct SubtitleOverlay: View {
             .frame(maxWidth: .infinity).padding(.horizontal, 12).padding(.bottom, 44)
         }
         .allowsHitTesting(false)
-        .onReceive(player.$positionMs.map { [lines] ms in Transcript.cue(lines, at: ms) }.removeDuplicates()) { text = $0 }
+        .onReceive(player.clock.$positionMs.map { [lines] ms in Transcript.cue(lines, at: ms) }.removeDuplicates()) { text = $0 }
         .task { await model.refresh() }
         .task(id: model.isOn ? model.track(in: captions)?.baseUrl : nil) { await load() }
     }

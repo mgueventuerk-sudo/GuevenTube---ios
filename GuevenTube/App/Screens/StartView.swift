@@ -26,16 +26,18 @@ struct StartView: View {
     var body: some View {
         NavigationStack {
             List {
+                let shown = visible
+                let lastIndex = shown.count - 1
                 if let error { Text(error).font(.subheadline).foregroundStyle(GT.secondaryText).listRowBackground(GT.background) }
                 if let maxMinutes {
                     Button("Nur bis \(maxMinutes) Min. – alle zeigen") { self.maxMinutes = nil }.listRowBackground(GT.background)
-                    if visible.isEmpty, !shelves.isEmpty { Text("Keine passenden Videos.").foregroundStyle(GT.secondaryText).listRowBackground(GT.background) }
+                    if shown.isEmpty, !shelves.isEmpty { Text("Keine passenden Videos.").foregroundStyle(GT.secondaryText).listRowBackground(GT.background) }
                 }
-                ForEach(Array(visible.enumerated()), id: \.element.stableId) { idx, shelf in
+                ForEach(Array(shown.enumerated()), id: \.element.stableId) { idx, shelf in
                     Section(shelf.title) {
                         ForEach(shelf.items, id: \.videoId) { v in
                             VideoRow(item: v, style: .card, canHide: true)
-                                .onAppear { if idx >= visible.count - 1, v.videoId == shelf.items.last?.videoId, !moreFailed { Task { await more() } } }
+                                .onAppear { if idx >= lastIndex, v.videoId == shelf.items.last?.videoId, !moreFailed { Task { await more() } } }
                         }
                     }
                 }
@@ -97,7 +99,8 @@ struct StartView: View {
         while tries < 4, let c = continuation {
             tries += 1
             do {
-                let page = InnerTubeParser.parseFeed(try await app.env.innerTube.browse(browseId: nil, continuation: c), defaultShelfTitle: "Mehr")
+                let json = try await app.env.innerTube.browse(browseId: nil, continuation: c)
+                let page = await offMain { InnerTubeParser.parseFeed(json, defaultShelfTitle: "Mehr") }
                 guard gen == generation else { return }
                 var seen = Set(shelves.flatMap { $0.items.map(\.videoId) })
                 let fresh = page.shelves.compactMap { s -> Shelf? in
@@ -120,7 +123,7 @@ struct StartView: View {
         async let subscriptions = subscriptionVideos()
         do {
             let json = try await app.env.innerTube.browse(browseId: "default")
-            var page = InnerTubeParser.parseFeed(json, defaultShelfTitle: "Empfohlen")
+            var page = await offMain { InnerTubeParser.parseFeed(json, defaultShelfTitle: "Empfohlen") }
             page.shelves = HomeFilter.subscriptionsFirst(await subscriptions, before: page.shelves)
             guard gen == generation else { return }
             shelves = page.shelves; continuation = page.continuation

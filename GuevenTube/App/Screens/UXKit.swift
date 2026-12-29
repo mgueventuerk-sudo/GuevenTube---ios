@@ -7,17 +7,20 @@ import GuevenCore
 final class NoticeCenter: ObservableObject {
     static let shared = NoticeCenter()
     @Published private(set) var text: String?
+    struct Action { let title: String; let run: () -> Void }
+    @Published private(set) var action: Action?
     private var hide: Task<Void, Never>?
 
-    func show(_ message: String) {
+    func show(_ message: String, action: Action? = nil) {
         text = message
+        self.action = action
         hide?.cancel()
         hide = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
-            if !Task.isCancelled { self?.text = nil }
+            try? await Task.sleep(nanoseconds: action == nil ? 4_000_000_000 : 6_000_000_000)
+            if !Task.isCancelled { self?.dismiss() }
         }
     }
-    func dismiss() { hide?.cancel(); text = nil }
+    func dismiss() { hide?.cancel(); text = nil; action = nil }
 }
 
 struct NoticeBanner: View {
@@ -25,9 +28,12 @@ struct NoticeBanner: View {
     var body: some View {
         if let t = center.text {
             HStack(spacing: 10) {
-                Image(systemName: "arrow.down.circle.fill").foregroundStyle(GT.accent)
+                Image(systemName: center.action == nil ? "arrow.down.circle.fill" : "stop.circle").foregroundStyle(GT.accent)
                 Text(t).font(.footnote).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
+                if let action = center.action {
+                    Button(action.title) { center.dismiss(); action.run() }.font(.footnote.weight(.semibold)).frame(minHeight: GT.Metric.touch)
+                }
                 Button { center.dismiss() } label: { Image(systemName: "xmark").font(.footnote.weight(.bold)).frame(width: GT.Metric.touch, height: GT.Metric.touch) }
                     .accessibilityLabel("Hinweis schließen")
             }
@@ -35,7 +41,7 @@ struct NoticeBanner: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             .padding(.horizontal, 12)
             .transition(.move(edge: .bottom).combined(with: .opacity))
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: center.action == nil ? .combine : .contain)
         }
     }
 }
@@ -57,12 +63,25 @@ final class TabRouter: ObservableObject {
     @Published var tab = UserDefaults.standard.integer(forKey: "tab")
 }
 
-/// Wischen nach unten schließt eine Mini-Leiste (Video und Musik gleich).
+/// Wischen nach unten schließt eine Mini-Leiste (Video und Musik gleich); die Leiste folgt dem Finger.
 extension View {
-    func swipeToClose(_ close: @escaping () -> Void) -> some View {
-        simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { g in
-            if g.translation.height > 40, abs(g.translation.width) < 60 { close() }
-        })
+    func swipeToClose(_ close: @escaping () -> Void) -> some View { modifier(SwipeToClose(close: close)) }
+}
+
+private struct SwipeToClose: ViewModifier {
+    let close: () -> Void
+    @GestureState private var drag: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: drag).opacity(1 - Double(drag) / 240)
+            .simultaneousGesture(DragGesture(minimumDistance: 20)
+                .updating($drag) { g, state, _ in
+                    if g.translation.height > 0, abs(g.translation.width) < 60 { state = min(g.translation.height, 120) }
+                }
+                .onEnded { g in
+                    if g.translation.height > 70, abs(g.translation.width) < 60 { close() }
+                })
     }
 }
 

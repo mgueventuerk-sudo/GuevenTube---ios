@@ -14,8 +14,8 @@ struct RootView: View {
     @ObservedObject private var notices = NoticeCenter.shared
     @ObservedObject private var net = NetworkMonitor.shared
     @StateObject private var router = TabRouter()
-    @StateObject private var downloadsModel = DownloadsModel()
-    private var activeDownloads: Int { downloadsModel.records.filter { $0.status == .queued || $0.status == .running }.count }
+    /// Nur die Anzahl für die Plakette: Fortschrittsmeldungen dürfen nicht die ganze Oberfläche neu zeichnen.
+    @State private var activeDownloads = 0
 
     /// Genau ein AppModel, auch wenn SwiftUI `RootView.init` mehrfach aufruft (sonst hängt LinkModel an einer verworfenen Instanz).
     private static let sharedApp = AppModel()
@@ -161,7 +161,16 @@ struct RootView: View {
             if let v = n.object as? VideoItem { NewVideosService.pendingVideo = nil; if kids.block == nil { playExternal(v) } }
         }
         .task {
-            downloadsModel.start()
+            let store = app.env.downloadStore
+            let updates = await store.updates()
+            activeDownloads = await store.pending().count
+            for await _ in updates {
+                let count = await store.pending().count
+                if count != activeDownloads { activeDownloads = count }
+            }
+        }
+        .task {
+            VideoSurface.shared.onRestore = { app.showPlayer = true }
             WatchStatsStore.shared.start(app: app)
             kids.start(player: app.player); await kids.refreshPin()
             // Kaltstart per Benachrichtigung: die Meldung kam vor dem Abonnieren oben.
