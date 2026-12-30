@@ -11,6 +11,18 @@ struct MusicView: View {
     var body: some View {
         NavigationStack {
             List {
+                SleepReturnRow()
+                if !gate.active, let song = music.resumableSong {
+                    Button { music.resumeSession() } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("Weiter hören", systemImage: "play.circle.fill").font(.subheadline.weight(.semibold))
+                            Text([song.title, song.artists].compactMap { $0 }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(GT.secondaryText).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: GT.Metric.touch, alignment: .leading).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
                 NavigationLink { FavoriteSongsView() } label: {
                     Label("Lieblingssongs (\(music.favorites.count))", systemImage: "heart.fill").foregroundStyle(GT.accent)
                 }
@@ -434,7 +446,7 @@ private struct NowPlayingProgress: View {
         let total = Double(max(1, clock.durationMs))
         VStack(spacing: 2) {
             Slider(value: Binding(get: { scrubbing ?? Double(clock.positionMs) }, set: { scrubbing = $0 }), in: 0...total) { editing in
-                if !editing, let s = scrubbing { player.seek(toMs: Int64(s)); scrubbing = nil }
+                if !editing, let s = scrubbing { player.seek(toMs: Int64(s)); SleepTimer.shared.touch(); scrubbing = nil }
             }.disabled(clock.durationMs <= 0).accessibilityLabel("Position")
             HStack {
                 Text(NowPlayingView.time(scrubbing ?? Double(clock.positionMs)))

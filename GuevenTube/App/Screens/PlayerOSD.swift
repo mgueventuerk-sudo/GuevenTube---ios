@@ -268,7 +268,7 @@ private struct OSDTimeline: View {
             } else {
                 Text(VideoRow.format((dragMs ?? clock.positionMs) / 1000)).font(.caption.monospacedDigit())
                 SegmentScrubber(positionMs: clock.positionMs, durationMs: clock.durationMs, segments: model.segments,
-                                modes: model.modes, chapters: model.chapters, dragMs: $dragMs) { player.seek(toMs: $0); interaction += 1 }
+                                modes: model.modes, chapters: model.chapters, dragMs: $dragMs) { player.seek(toMs: $0); SleepTimer.shared.touch(); interaction += 1 }
                 Text(VideoRow.format(clock.durationMs / 1000)).font(.caption.monospacedDigit())
             }
             settingsMenu

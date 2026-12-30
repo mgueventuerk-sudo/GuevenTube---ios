@@ -39,6 +39,8 @@ public struct AppSettings: Equatable, Sendable {
     public var deArrowEnabled = false
     /// `nil` = höchste verfügbare Auflösung.
     public var maxResolution: ResolutionTier?
+    /// Obergrenze in teuren Netzen (Mobilfunk, Hotspot); `nil` = wie im WLAN.
+    public var cellularMaxResolution: ResolutionTier? = .sd480
     /// `nil` = automatische Codec-Priorität.
     public var pinnedCodec: VideoCodec?
     public var hdrEnabled = true
@@ -84,6 +86,7 @@ public struct AppSettings: Equatable, Sendable {
 /// Schlüssel wie in Android (DataStore), damit Sicherungen lesbar bleiben.
 enum SettingsKey {
     static let sponsorBlock = "sponsorblock.enabled", deArrow = "dearrow.enabled", maxResolution = "video.max_resolution"
+    static let cellularMaxResolution = "video.max_resolution_cellular"
     static let pinnedCodec = "video.pinned_codec", hdr = "video.hdr", frameRate = "video.frame_rate_matching", speed = "playback.speed"
     static let subtitleLanguage = "subtitles.language", subtitleFormat = "subtitles.format", subtitleSize = "subtitles.size"
     static let audioLanguage = "audio.language", clientProfilesUrl = "playback.client_profiles_url", remoteConfigUrl = "playback.remote_config_url"
@@ -191,6 +194,8 @@ public actor SettingsStore {
         for c in SponsorCategory.allCases { s.skipModes[c] = e(SettingsKey.skipMode(c), SkipMode.self) ?? c.defaultMode }
         s.deArrowEnabled = b(SettingsKey.deArrow, false)
         s.maxResolution = e(SettingsKey.maxResolution, ResolutionTier.self)
+        s.cellularMaxResolution = r[SettingsKey.cellularMaxResolution] == "NONE" ? nil
+            : e(SettingsKey.cellularMaxResolution, ResolutionTier.self) ?? .sd480
         s.pinnedCodec = e(SettingsKey.pinnedCodec, VideoCodec.self)
         s.hdrEnabled = b(SettingsKey.hdr, true)
         s.frameRateMatching = e(SettingsKey.frameRate, FrameRateMatching.self) ?? .seamlessOnly
@@ -237,6 +242,7 @@ public actor SettingsStore {
         for c in SponsorCategory.allCases where s.skipMode(c) != c.defaultMode { r[SettingsKey.skipMode(c)] = s.skipMode(c).rawValue }
         bool(SettingsKey.deArrow, s.deArrowEnabled, d.deArrowEnabled)
         if let v = s.maxResolution { r[SettingsKey.maxResolution] = v.rawValue }
+        if s.cellularMaxResolution != d.cellularMaxResolution { r[SettingsKey.cellularMaxResolution] = s.cellularMaxResolution?.rawValue ?? "NONE" }
         if let v = s.pinnedCodec { r[SettingsKey.pinnedCodec] = v.rawValue }
         bool(SettingsKey.hdr, s.hdrEnabled, d.hdrEnabled)
         put(SettingsKey.frameRate, s.frameRateMatching, d.frameRateMatching) { $0.rawValue }

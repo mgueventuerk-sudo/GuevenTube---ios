@@ -39,6 +39,9 @@ final class AppModel: ObservableObject {
     private var speedKey: String?
     /// Läuft ein Download aus der lokalen Datei?
     @Published private(set) var offline: LocalMedia?
+    /// Titel, für den automatisch die lokale Kopie genommen wurde, und solche, deren Kopie nicht spielte.
+    private var autoLocalVideoId: String?
+    private var brokenLocal: Set<String> = []
     /// Kindermodus „Nur Freigegebenes“ (`nil` = keine Einschränkung), damit `play` sofort prüfen kann.
     private var kidsRestriction: KidsAllowlist?
     private var kidsWatch: Task<Void, Never>?
@@ -100,6 +103,14 @@ final class AppModel: ObservableObject {
         }
         player.onRouteRejected = { [weak self] label, _ in self?.retryWithNextRoute(label) ?? false }
         player.onPosition = { [weak self] ms in self?.handleSkip(ms) }
+        #if os(iOS)
+        SleepTimer.shared.snapshot = { [weak self] in
+            guard let self, let item = current else { return nil }
+            return SleepMarker(videoId: item.videoId, title: item.title, channelName: item.channelName, thumbnailUrl: item.thumbnailUrl,
+                               positionMs: player.positionMs, audioOnly: lastAudioOnly, music: context == .music,
+                               atMs: Int64(Date().timeIntervalSince1970 * 1000))
+        }
+        #endif
         player.onExpired = { [weak self] ms, play in self?.refreshExpired(at: ms, wantsPlayback: play) ?? false }
         // Nur der große Player zählt als sichtbares Bild; der Mini-Player ist zu klein für volle Auflösung.
         surfaceObserver = $showPlayer.removeDuplicates().sink { [weak self] shown in self?.player.isSurfaceShown = shown }
@@ -204,6 +215,7 @@ final class AppModel: ObservableObject {
         let media = local ?? ((keepQueue || isRouteRetry) && current?.videoId == item.videoId ? offline : nil)
         let source = media.flatMap { $0.audio && !audioOnly ? nil : $0 }
         offline = source
+        if source == nil || current?.videoId != item.videoId { autoLocalVideoId = nil }
         speedKey = nil
         current = item
         captions = []
@@ -215,7 +227,16 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             do {
                 let settings = await env.settings.current()
-                if let source {
+                var media = source
+                #if os(iOS)
+                if media == nil, local == nil, let copy = await localCopy(of: item.videoId, audioOnly: audioOnly) {
+                    try Task.checkCancellation()
+                    media = copy; offline = copy; autoLocalVideoId = item.videoId
+                }
+                #endif
+                if let source = media {
+                    // Die automatisch gewählte Kopie soll sich wie der Strom verhalten: Segmente weiter überspringen.
+                    if autoLocalVideoId == item.videoId { sponsorTask = Task { await self.loadSponsorSegments(item.videoId) } }
                     let resume: Int64
                     if let startAtMs { resume = startAtMs }
                     else if context == .music { resume = 0 }
@@ -226,6 +247,7 @@ final class AppModel: ObservableObject {
                     player.player.audiovisualBackgroundPlaybackPolicy = settings.backgroundPlayback ? .continuesIfPossible : .automatic
                     #endif
                     player.player.volume = 1
+                    player.rewindsOnResume = context == .video
                     player.play(PlaybackSourcePlanner.offlinePlan(file: source.file, audio: source.audio, label: source.label), startAtMs: resume,
                                 info: .init(title: item.title, artist: item.channelName ?? "", artworkUrl: URL(string: item.thumbnailUrl)),
                                 audioOnly: audioOnly)
@@ -252,7 +274,9 @@ final class AppModel: ObservableObject {
                     current = video
                 }
                 // Datensparmodus des Geräts: höchstens 480p, außer die Einstellung ist noch strenger.
-                let cap = QualityPolicy.maxHeight(setting: qualityOverride ?? settings.maxResolution?.height, isConstrained: NetworkMonitor.shared.isConstrained)
+                let cap = QualityPolicy.maxHeight(setting: qualityOverride ?? settings.maxResolution?.height, isConstrained: NetworkMonitor.shared.isConstrained,
+                                                  isExpensive: NetworkMonitor.shared.isExpensive, cellularLimit: settings.cellularMaxResolution?.height,
+                                                  chosenForVideo: qualityOverride != nil)
                 let plan = try PlaybackSourcePlanner.plan(resolved, maxHeight: cap, audioOnly: audioOnly)
                 sponsorTask = Task { await self.loadSponsorSegments(item.videoId) }
                 // `await` darf nicht in einem `??`-Autoclosure stehen: darum ausgeschrieben.
@@ -268,6 +292,7 @@ final class AppModel: ObservableObject {
                 appliedRate = stored ?? settings.defaultPlaybackSpeed
                 speedKey = channel
                 player.setRate(appliedRate)
+                player.rewindsOnResume = context == .video && !plan.isLive
                 #if os(iOS)
                 player.player.audiovisualBackgroundPlaybackPolicy = settings.backgroundPlayback ? .continuesIfPossible : .automatic
                 #endif
@@ -287,6 +312,20 @@ final class AppModel: ObservableObject {
         }
     }
 
+    #if os(iOS)
+    private func localCopy(of videoId: String, audioOnly: Bool) async -> LocalMedia? {
+        guard !brokenLocal.contains(videoId) else { return nil }
+        let net = NetworkMonitor.shared
+        guard let record = OfflinePreference.record(videoId: videoId, audioOnly: audioOnly,
+                                                    metered: net.isExpensive || net.isConstrained || net.isOffline,
+                                                    in: await env.downloadStore.all()),
+              let name = record.fileLocation else { return nil }
+        let file = DownloadManager.downloadsDirectory.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return LocalMedia(file: file, label: record.qualityLabel, audio: record.kind == .audio)
+    }
+    #endif
+
     /// Kein Plan oder der geladene ist gescheitert.
     private var needsPrepare: Bool {
         if case .failed = player.state { return true }
@@ -297,6 +336,12 @@ final class AppModel: ObservableObject {
     /// (Musik springt weiter, Video zeigt den eingebetteten Player).
     private func handleFailure() {
         guard let item = current else { return }
+        // Die automatisch gewählte Datei spielt nicht: streamen statt aufgeben.
+        if autoLocalVideoId == item.videoId {
+            autoLocalVideoId = nil; brokenLocal.insert(item.videoId); offline = nil
+            reresolve(force: true)
+            return
+        }
         if recoveredFor != item.videoId {
             recoveredFor = item.videoId
             playbackError = nil // noch nicht anzeigen (sonst blitzt der eingebettete Player auf)

@@ -28,6 +28,10 @@ struct SettingsView: View {
                     Text("Automatisch").tag(ResolutionTier?.none)
                     ForEach(ResolutionTier.allCases.filter { $0.height <= 1080 }, id: \.self) { Text($0.label).tag(ResolutionTier?.some($0)) }
                 }
+                Picker("Unterwegs höchstens", selection: binding(\.cellularMaxResolution)) {
+                    Text("Wie im WLAN").tag(ResolutionTier?.none)
+                    ForEach(ResolutionTier.allCases.filter { $0.height <= 1080 }, id: \.self) { Text($0.label).tag(ResolutionTier?.some($0)) }
+                }
                 Toggle("Autoplay", isOn: binding(\.autoplay))
                 Toggle("Hintergrundwiedergabe", isOn: binding(\.backgroundPlayback))
                 Picker("Standard-Tempo", selection: binding(\.defaultPlaybackSpeed)) {

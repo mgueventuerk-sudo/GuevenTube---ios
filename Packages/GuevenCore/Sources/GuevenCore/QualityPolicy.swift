@@ -15,8 +15,12 @@ public enum QualityPolicy {
     }
 
     /// Obergrenze beim Auflösen: Datensparmodus deckelt, außer die Einstellung ist noch strenger.
-    public static func maxHeight(setting: Int?, isConstrained: Bool) -> Int? {
-        isConstrained ? min(setting ?? constrainedMaxHeight, constrainedMaxHeight) : setting
+    /// `cellularLimit` gilt nur in teuren Netzen (Mobilfunk, Hotspot) und nicht, wenn die Qualität für dieses Video gewählt wurde.
+    public static func maxHeight(setting: Int?, isConstrained: Bool, isExpensive: Bool = false, cellularLimit: Int? = nil,
+                                 chosenForVideo: Bool = false) -> Int? {
+        var height = setting
+        if isExpensive, !chosenForVideo, let cellularLimit { height = min(height ?? cellularLimit, cellularLimit) }
+        return isConstrained ? min(height ?? constrainedMaxHeight, constrainedMaxHeight) : height
     }
 
     /// Grenzen für das laufende Item.
