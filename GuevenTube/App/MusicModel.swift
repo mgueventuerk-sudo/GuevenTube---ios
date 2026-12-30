@@ -67,10 +67,26 @@ final class MusicModel: ObservableObject {
     private var positionObserver: AnyCancellable?
     private var prefetchedFor: String?
     private var outlastedFor: String?
+    #if os(iOS)
+    private let session = MusicSessionStore(fileURL: URL.applicationSupportDirectory.appendingPathComponent("music-session.json"))
+    private var sessionObservers: [AnyCancellable] = []
+    #endif
 
     init(app: AppModel) {
         self.app = app
         Task { await reloadFavorites(); await reloadPlaylists() }
+        #if os(iOS)
+        // UI-Tests (`-offlineMock YES`) starten ohne die Sitzung eines früheren Tests.
+        if !UserDefaults.standard.bool(forKey: "offlineMock"), let saved = session.load() {
+            queue.restore(current: saved.current.toSong(), upcoming: saved.queue.map { $0.toSong() },
+                          repeatMode: MusicRepeat(rawValue: saved.repeatMode) ?? .off, radio: saved.radio)
+        }
+        // `dropFirst`: Das Zurückholen selbst darf die Altersgrenze der Datei nicht verlängern.
+        $queue.dropFirst().debounce(for: .seconds(2), scheduler: DispatchQueue.main)
+            .sink { [weak self] state in self?.saveSession(state) }.store(in: &sessionObservers)
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [weak self] _ in MainActor.assumeIsolated { if let self { self.saveSession(self.queue) } } }.store(in: &sessionObservers)
+        #endif
         // Weiter/Zurück auf Sperrbildschirm und in der Kopfhörer-Steuerung nur, solange ein Musiktitel läuft.
         currentObserver = app.$current.sink { [weak self] item in
             guard let self else { return }
@@ -329,8 +345,31 @@ final class MusicModel: ObservableObject {
         run(effect)
     }
 
-    func next() { run(queue.next(using: &rng)) }
-    func previous() { run(queue.previous(positionMs: app.player.positionMs)) }
+    func next() { run(queue.next(using: &rng)); touchSleepTimer() }
+    func previous() { run(queue.previous(positionMs: app.player.positionMs)); touchSleepTimer() }
+
+    private func touchSleepTimer() {
+        #if os(iOS)
+        SleepTimer.shared.touch()
+        #endif
+    }
+
+    #if os(iOS)
+    private func saveSession(_ state: MusicQueueState) {
+        guard let current = state.current else { return }
+        try? session.save(current: current, queue: state.upcoming, repeatMode: state.repeatMode, radio: state.radioSeed != nil)
+    }
+
+    /// Titel, bei dem nach einem Neustart oder Beenden weitergehört werden kann.
+    var resumableSong: MusicSong? { app.isMusicPlayback(of: queue.current?.videoId) ? nil : queue.current }
+
+    func resumeSession() {
+        guard let song = queue.current else { return }
+        var effect = MusicQueueEffect()
+        effect.play = song
+        run(effect)
+    }
+    #endif
     func toggleShuffle() { queue.toggleShuffle(using: &rng) }
     func cycleRepeat() { queue.cycleRepeat() }
 

@@ -9,6 +9,8 @@ final class NetworkMonitor: ObservableObject {
     @Published private(set) var isOffline = false
     /// Datensparmodus (iOS „Weniger Daten“) aktiv: Wiedergabe begrenzt die Auflösung.
     @Published private(set) var isConstrained = false
+    /// Mobilfunk oder persönlicher Hotspot: eigene Qualitätsgrenze.
+    @Published private(set) var isExpensive = false
     /// Erster gemeldeter Zustand (nur einmal gesetzt).
     @Published private(set) var firstStatusOffline: Bool?
     private let monitor = NWPathMonitor()
@@ -17,10 +19,12 @@ final class NetworkMonitor: ObservableObject {
         monitor.pathUpdateHandler = { [weak self] path in
             let offline = path.status != .satisfied
             let constrained = path.isConstrained
+            let expensive = path.isExpensive
             Task { @MainActor in
                 guard let self else { return }
                 self.isOffline = offline
                 self.isConstrained = constrained
+                self.isExpensive = expensive
                 if self.firstStatusOffline == nil { self.firstStatusOffline = offline }
             }
         }

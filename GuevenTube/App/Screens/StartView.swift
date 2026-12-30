@@ -28,6 +28,7 @@ struct StartView: View {
             List {
                 let shown = visible
                 let lastIndex = shown.count - 1
+                SleepReturnRow()
                 if let error { Text(error).font(.subheadline).foregroundStyle(GT.secondaryText).listRowBackground(GT.background) }
                 if let maxMinutes {
                     Button("Nur bis \(maxMinutes) Min. – alle zeigen") { self.maxMinutes = nil }.listRowBackground(GT.background)

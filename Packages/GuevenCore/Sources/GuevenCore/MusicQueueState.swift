@@ -61,6 +61,16 @@ public struct MusicQueueState: Equatable, Sendable {
             && l.shuffle == r.shuffle && l.radioSeed == r.radioSeed && l.listOrder == r.listOrder && l.unshuffled == r.unshuffled
     }
 
+    /// Gespeicherte Sitzung nach einem Neustart zurückholen, ohne etwas abzuspielen.
+    public mutating func restore(current song: MusicSong, upcoming rest: [MusicSong], repeatMode mode: MusicRepeat, radio: Bool) {
+        self = MusicQueueState()
+        current = song
+        upcoming = Array(rest.prefix(Self.maxQueue))
+        listOrder = [song] + upcoming
+        repeatMode = mode
+        radioSeed = radio ? song.videoId : nil
+    }
+
     // MARK: Abspielen
 
     /// Spielt [songs] ab Position [index]; mit [radio] geht es danach mit passender Musik weiter.

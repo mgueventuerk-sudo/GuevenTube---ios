@@ -45,6 +45,11 @@ final class PlayerManager: ObservableObject {
     /// Schlaf-Timer „Ende des Videos/Titels“: einmalig am Ende pausieren, statt `.ended` zu melden (kein Autoplay/nächster Titel).
     var onSleepAtEnd: (() -> Void)?
     private var sleptAtEnd = false
+    /// Nach langer Pause ein Stück zurück (nur Videos, nicht Musik oder Live).
+    var rewindsOnResume = false
+    private var pausedAt: Date?
+    /// Der Nutzer hat die Wiedergabe bedient (Schlaf-Timer merkt sich die Stelle).
+    var onUserControl: (() -> Void)?
     let clock = PlaybackClock()
     private(set) var positionMs: Int64 {
         get { clock.positionMs }
@@ -101,10 +106,10 @@ final class PlayerManager: ObservableObject {
             // Sperre (Kindermodus): auch Starts an der App vorbei (System-Player, Bild-in-Bild) sofort anhalten.
             if status != .paused, self.isBlocked { self.player.pause(); return }
             if status == .paused {
-                if self.state == .playing { self.systemPausedAt = Date(); self.state = .paused; self.publishNowPlaying() }
+                if self.state == .playing { self.systemPausedAt = Date(); self.pausedAt = Date(); self.state = .paused; self.publishNowPlaying() }
             } else if status == .playing, self.player.timeControlStatus == .playing {
                 // Auch ein Start über die System-Oberfläche heißt: Es soll spielen (Fortsetzen nach Unterbrechungen).
-                self.wantsPlayback = true; self.systemPausedAt = nil
+                self.wantsPlayback = true; self.systemPausedAt = nil; self.pausedAt = nil
                 if self.state == .paused || self.state == .ready || self.state == .ended { self.state = .playing; self.publishNowPlaying() }
             }
         }
@@ -239,7 +244,7 @@ final class PlayerManager: ObservableObject {
         plan = nil; info = nil; durationDiag = nil; startTiming = nil; videoAspect = nil
         state = .loading
         positionMs = startAtMs; durationMs = 0; streamDurationMs = 0
-        wantsPlayback = true; prepared = true
+        wantsPlayback = true; prepared = true; pausedAt = nil
     }
 
     /// Vor dem Neu-Auflösen abgelaufener Adressen: anhalten und den laufenden Start verwerfen. Plan und Stand bleiben,
@@ -392,6 +397,11 @@ final class PlayerManager: ObservableObject {
     var isBlocked = false { didSet { if isBlocked { pause() } } }
     func resume() {
         guard !isBlocked else { return }
+        if rewindsOnResume, state == .paused, let since = pausedAt {
+            let back = SmartResume.rewindMs(pausedMs: Int64(Date().timeIntervalSince(since) * 1000))
+            if back > 0 { seek(toMs: max(0, positionMs - back)) }
+        }
+        pausedAt = nil
         // Nach langer Pause sind die Adressen abgelaufen: gleich neu auflösen, statt in den Fehler zu laufen.
         if let plan, plan.isExpired(nowMs: Self.nowMs()), onExpired?(positionMs, true) == true { return }
         // Am Ende hilft nur ein Sprung an den Anfang.
@@ -399,7 +409,10 @@ final class PlayerManager: ObservableObject {
         wantsPlayback = true; systemPausedAt = nil; player.play()
         if state == .paused || state == .ready { state = .playing }
     }
-    func pause() { wantsPlayback = false; player.pause(); if state == .playing { state = .paused } }
+    func pause() {
+        if state == .playing { pausedAt = Date(); onUserControl?() }
+        wantsPlayback = false; player.pause(); if state == .playing { state = .paused }
+    }
     func toggle() { state == .playing ? pause() : resume() }
 
     func seek(toMs ms: Int64) {
@@ -414,6 +427,7 @@ final class PlayerManager: ObservableObject {
     func skip(byMs delta: Int64) {
         let target = max(0, positionMs + delta)
         seek(toMs: durationMs > 0 ? min(target, durationMs) : target)
+        onUserControl?()
     }
 
     func setRate(_ rate: Float) { player.defaultRate = rate; if state == .playing { player.rate = rate } }
@@ -424,7 +438,7 @@ final class PlayerManager: ObservableObject {
         player.pause()
         player.replaceCurrentItem(with: nil)
         itemObservers.removeAll()
-        wantsPlayback = false; prepared = false; systemPausedAt = nil; isBuffering = false; videoAspect = nil
+        wantsPlayback = false; prepared = false; systemPausedAt = nil; pausedAt = nil; isBuffering = false; videoAspect = nil
         plan = nil; info = nil; state = .idle; positionMs = 0; durationMs = 0; streamDurationMs = 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         // Andere Apps dürfen wieder laut werden (schlägt fehl, solange noch Ton läuft: dann egal).
