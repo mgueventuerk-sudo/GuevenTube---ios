@@ -47,7 +47,7 @@ jobs:
       - name: Oberflächen-Bilder sichern
         if: always()
         uses: actions/upload-artifact@v4
-        with: { name: GuevenTube-screens, path: /tmp/gt-shots, if-no-files-found: ignore }
+        with: { name: GuevenTube-screens, path: /tmp/gt-shots, if-no-files-found: ignore, retention-days: 7 }
       - name: Unsigniertes IPA (zum Sideloading)
         run: |
           xcodebuild archive -project GuevenTube.xcodeproj -scheme GuevenTube -configuration Release -sdk iphoneos -archivePath build/GT.xcarchive CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
@@ -55,7 +55,7 @@ jobs:
           (cd build && zip -qr GuevenTube-unsigned.ipa Payload)
           (cd build && shasum -a 256 GuevenTube-unsigned.ipa > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
-        with: { name: GuevenTube-ipa, path: "build/GuevenTube-unsigned.ipa\nbuild/SHA256SUMS.txt" }
+        with: { name: GuevenTube-ipa, path: "build/GuevenTube-unsigned.ipa\nbuild/SHA256SUMS.txt", retention-days: 7 }
   tvos:
     runs-on: macos-26
     steps:
@@ -85,7 +85,7 @@ jobs:
           (cd build && shasum -a 256 GuevenTubeTV-unsigned.ipa > SHA256SUMS-tv.txt)
           /usr/libexec/PlistBuddy -c "Print :DTPlatformName" build/Payload/*.app/Info.plist || true
       - uses: actions/upload-artifact@v4
-        with: { name: GuevenTubeTV-ipa, path: "build/GuevenTubeTV-unsigned.ipa\nbuild/SHA256SUMS-tv.txt" }
+        with: { name: GuevenTubeTV-ipa, path: "build/GuevenTubeTV-unsigned.ipa\nbuild/SHA256SUMS-tv.txt", retention-days: 7 }
   release:
     # Tag-Push v* oder manueller Start auf main mit `release_tag`: veröffentlichtes Release mit beiden IPAs.
     # Achtung: Die IPAs enthalten die eingesetzten Repository-Secrets, das Repo ist öffentlich (bewusste Entscheidung des Inhabers).
@@ -158,7 +158,7 @@ jobs:
           snap player -tab 0 -screenshotPlay dQw4w9WgXcQ
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: GuevenTube-simulator-shots, path: shots, if-no-files-found: ignore }
+        with: { name: GuevenTube-simulator-shots, path: shots, if-no-files-found: ignore, retention-days: 7 }
   ui-ios:
     # Oberflächen-, Zugänglichkeits- und Ressourcentests im iPhone-Simulator (Netz: echtes YouTube).
     if: inputs.emulator
@@ -187,7 +187,7 @@ jobs:
         run: xcrun xcresulttool export attachments --path build/ui-ios.xcresult --output-path build/ui-ios-shots || true
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: GuevenTube-ui-ios, path: "build/ui-ios.xcresult\nbuild/ui-ios-shots", if-no-files-found: ignore }
+        with: { name: GuevenTube-ui-ios, path: "build/ui-ios.xcresult\nbuild/ui-ios-shots", if-no-files-found: ignore, retention-days: 7 }
   ui-tvos:
     # Fernbedienungs-Fokustests im Apple-TV-Simulator.
     if: inputs.emulator
@@ -218,7 +218,7 @@ jobs:
         run: xcrun xcresulttool export attachments --path build/ui-tvos.xcresult --output-path build/ui-tvos-shots || true
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: GuevenTube-ui-tvos, path: "build/ui-tvos.xcresult\nbuild/ui-tvos-shots", if-no-files-found: ignore }
+        with: { name: GuevenTube-ui-tvos, path: "build/ui-tvos.xcresult\nbuild/ui-tvos-shots", if-no-files-found: ignore, retention-days: 7 }
   sanitizers:
     # Thread- und Address-Sanitizer über die GuevenCore-Tests (Datenrennen, Speicherfehler).
     runs-on: macos-15
@@ -252,7 +252,7 @@ jobs:
           mkdir -p build; python3 scripts/coverage_report.py core "$J" "$CORE_MIN" | tee -a "$GITHUB_STEP_SUMMARY" build/coverage-core.md
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: GuevenCore-coverage, path: build/coverage-core.md, if-no-files-found: ignore }
+        with: { name: GuevenCore-coverage, path: build/coverage-core.md, if-no-files-found: ignore, retention-days: 7 }
   coverage:
     # App-Abdeckung (nur Unit-Tests), nicht blockierend: Orientierung, welche Screens nur die UI-Tests berühren.
     runs-on: macos-15
@@ -275,4 +275,4 @@ jobs:
           python3 scripts/coverage_report.py app build/app-coverage.json | tee -a "$GITHUB_STEP_SUMMARY" build/coverage-app.md
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: GuevenTube-coverage, path: "build/coverage-app.md\nbuild/app-coverage.json", if-no-files-found: ignore }
+        with: { name: GuevenTube-coverage, path: "build/coverage-app.md\nbuild/app-coverage.json", if-no-files-found: ignore, retention-days: 7 }
